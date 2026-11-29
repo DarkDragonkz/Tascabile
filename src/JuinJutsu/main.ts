@@ -33,6 +33,8 @@ import {
   relativeDateIt,
   shortSummary,
 } from "../common/discover";
+import { NetworkGateway } from "../common/networkGateway";
+import { NetworkGatewayControls } from "../common/networkGatewayForm";
 import { RequestCache } from "../common/requestCache";
 import {
   API_URL,
@@ -41,6 +43,7 @@ import {
   parseChapterPages,
   parseComicDetails,
   parseComicList,
+  parseGatewayCatalog,
   parseLatestChapters,
   type JuinComic,
 } from "./parsers";
@@ -58,6 +61,21 @@ function rating(comic: JuinComic): ContentRating {
 }
 
 class JuinJutsuSettingsForm extends Form {
+  private readonly gatewayControls: NetworkGatewayControls<JuinComic[]>;
+
+  constructor(source: JuinJutsuExtension) {
+    super();
+    this.gatewayControls = new NetworkGatewayControls(
+      source.gateway,
+      () => {
+        source.clearNetworkCache();
+        Application.invalidateDiscoverSections();
+        this.reloadForm();
+      },
+      () => this.reloadForm(),
+    );
+  }
+
   override getSections() {
     return [
       Section({ id: "juinjutsu_content", footer: "Il filtro viene applicato a Home e ricerca." }, [
@@ -67,6 +85,7 @@ class JuinJutsuSettingsForm extends Form {
           onValueChange: Application.Selector(this as JuinJutsuSettingsForm, "updateHideAdult"),
         }),
       ]),
+      this.gatewayControls.section(),
     ];
   }
 
@@ -78,7 +97,12 @@ class JuinJutsuSettingsForm extends Form {
 }
 
 class JuinJutsuInterceptor extends PaperbackInterceptor {
+  constructor(private readonly gateway: NetworkGateway<JuinComic[]>) {
+    super("juinjutsu-main");
+  }
+
   override async interceptRequest(request: Request): Promise<Request> {
+    if (this.gateway.isGatewayRequest(request)) return request;
     // Pages under /content/ answer 403 to a foreign Referer (hotlink protection).
     request.headers = {
       ...request.headers,
@@ -106,7 +130,8 @@ class JuinJutsuExtension
     DiscoverSectionProviding,
     SettingsFormProviding
 {
-  readonly requestManager = new JuinJutsuInterceptor("juinjutsu-main");
+  readonly gateway = new NetworkGateway<JuinComic[]>();
+  readonly requestManager = new JuinJutsuInterceptor(this.gateway);
   readonly rateLimiter = new BasicRateLimiter("juinjutsu-rate", {
     numberOfRequests: 4,
     bufferInterval: 1,
@@ -117,10 +142,15 @@ class JuinJutsuExtension
   async initialise(): Promise<void> {
     this.requestManager.registerInterceptor();
     this.rateLimiter.registerInterceptor();
+    Application.setRedirectHandler(Application.Selector(this.gateway, "handleRedirect"));
   }
 
   async getSettingsForm(): Promise<Form> {
-    return new JuinJutsuSettingsForm();
+    return new JuinJutsuSettingsForm(this);
+  }
+
+  clearNetworkCache(): void {
+    this.cache.clear();
   }
 
   async getDiscoverSections(): Promise<DiscoverSection[]> {
@@ -273,17 +303,34 @@ class JuinJutsuExtension
   }
 
   private async loadCatalog(): Promise<JuinComic[]> {
-    const comics: JuinComic[] = [];
-    for (let page = 1; page <= MAX_CATALOG_PAGES; page++) {
-      const batch = parseComicList(
-        await this.fetchText(`${API_URL}/comics/page/${page}`, 1_800, true),
-      );
-      if (batch.length === 0) break;
-      comics.push(...batch);
-    }
+    const comics = await this.gateway.load(
+      (request) =>
+        this.loadCatalogPages(
+          async (page) => parseGatewayCatalog(await request(`/v1/juinjutsu/catalog?page=${page}`)),
+          true,
+        ),
+      () =>
+        this.loadCatalogPages(async (page) =>
+          parseComicList(await this.fetchText(`${API_URL}/comics/page/${page}`, 1_800, true)),
+        ),
+    );
     return comics
       .filter((comic) => !(hideAdult() && comic.adult))
       .sort((a, b) => a.title.localeCompare(b.title, "it"));
+  }
+
+  private async loadCatalogPages(
+    loadPage: (page: number) => Promise<JuinComic[]>,
+    requireEnd = false,
+  ): Promise<JuinComic[]> {
+    const comics: JuinComic[] = [];
+    for (let page = 1; page <= MAX_CATALOG_PAGES; page++) {
+      const batch = await loadPage(page);
+      if (batch.length === 0) return comics;
+      comics.push(...batch);
+    }
+    if (requireEnd) throw new Error("Juin Jutsu: catalogo del gateway incompleto.");
+    return comics;
   }
 
   private fetchComic(mangaId: string): Promise<string> {

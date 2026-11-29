@@ -87,6 +87,67 @@ export function parseComicList(raw: string): JuinComic[] {
   return (parseJson<{ comics?: ApiComic[] }>(raw).comics ?? []).map(toComic);
 }
 
+const GATEWAY_OPTIONAL_FIELDS = [
+  "author",
+  "artist",
+  "description",
+  "adult",
+  "created",
+  "thumb_url",
+  "fullsized_thumb_url",
+] as const;
+
+function isGatewayComic(value: unknown): value is ApiComic {
+  if (!value || typeof value !== "object") return false;
+  const comic = value as Record<string, unknown>;
+  return (
+    typeof comic.id === "number" &&
+    Number.isSafeInteger(comic.id) &&
+    comic.id > 0 &&
+    typeof comic.stub === "string" &&
+    /^[\p{L}\p{N}][\p{L}\p{N}\p{M}_-]{0,127}$/u.test(comic.stub) &&
+    typeof comic.name === "string" &&
+    comic.name.trim().length > 0 &&
+    GATEWAY_OPTIONAL_FIELDS.every(
+      (field) => comic[field] === undefined || typeof comic[field] === "string",
+    ) &&
+    (comic.adult === undefined || comic.adult === "0" || comic.adult === "1")
+  );
+}
+
+function gatewayCover(value: string | undefined): string | undefined {
+  const prefix = `${BASE_URL}/content/comics/`;
+  if (!value?.startsWith(prefix)) return undefined;
+  const path = value.slice(prefix.length);
+  if (
+    /\.(?:jpe?g|png|webp|gif)$/iu.test(path) &&
+    path.split("/").every((part) => /^[A-Za-z\d_-][A-Za-z\d._-]*$/u.test(part))
+  )
+    return value;
+  return undefined;
+}
+
+export function parseGatewayCatalog(value: unknown): JuinComic[] {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    "error" in value ||
+    !("comics" in value) ||
+    !Array.isArray(value.comics) ||
+    value.comics.length > 30 ||
+    !value.comics.every(isGatewayComic)
+  ) {
+    throw new Error("Juin Jutsu: catalogo del gateway non valido.");
+  }
+  return value.comics.map((comic) =>
+    toComic({
+      ...comic,
+      thumb_url: gatewayCover(comic.thumb_url),
+      fullsized_thumb_url: gatewayCover(comic.fullsized_thumb_url),
+    }),
+  );
+}
+
 /** Latest chapters, newest first, skipping hidden ones. */
 export function parseLatestChapters(raw: string): JuinUpdate[] {
   const { chapters = [] } = parseJson<{

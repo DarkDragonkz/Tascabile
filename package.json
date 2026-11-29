@@ -10,7 +10,7 @@
     "lint:check": "oxlint --type-aware --deny-warnings",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
-    "tsc": "tsc -p tsconfig.json && tsc -p tsconfig.comics.json",
+    "tsc": "tsc -p tsconfig.json && tsc -p tsconfig.comics.json && tsc -p server/network-gateway/tsconfig.json",
     "bundle": "paperback-cli bundle",
     "serve": "paperback-cli serve",
     "dev": "paperback-cli serve --watch",
@@ -18,7 +18,8 @@
     "check": "npm run test:core && npm run tsc && npm run lint:check && npm run format:check",
     "logcat": "paperback-cli logcat",
     "prepare": "husky",
-    "test:core": "node --test tests/*.test.mjs"
+    "test:core": "node --test tests/*.test.mjs",
+    "test:gateway": "node --test tests/network-gateway.test.mjs"
   },
   "devDependencies": {
     "@paperback/runtime-polyfills": "^1.0.0-alpha.92",

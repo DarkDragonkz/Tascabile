@@ -44,6 +44,10 @@ Le sei fonti fansub storiche (da GTO a TuttoAnimeManga) hanno **Home, impostazio
 
 I reader Comics vengono sincronizzati durante la build da [`Nicartjay/PaperbackExt`](https://github.com/Nicartjay/PaperbackExt), fissato alla revisione `a6ef7b8f4f96b37327ab27429fdea7f9e5d8a658` (15 ottobre 2026): la build è riproducibile e non cambia da sola quando l'upstream si aggiorna.
 
+### Network Gateway opzionale
+
+Juin Jutsu Team può usare un gateway separato per il catalogo e la ricerca, con un endpoint FoOlSlide autorizzato e configurato dall’operatore. La modalità iniziale usa la rete nativa di Paperback. [Architettura, installazione e prove su iPhone](docs/NETWORK_GATEWAY.md).
+
 ## Limiti noti
 
 - **Cloudflare (BatCave, Read Comics Online, Niadd e le sei fansub storiche):** quando il sito richiede una verifica, Paperback mostra il banner per consentire all'utente di completarla. Le richieste vengono messe in pausa per evitare verifiche simultanee e i cookie ottenuti vengono riutilizzati per ridurre le verifiche ripetute. A novembre 2026 la verifica è attiva su Hasta Team e Hasta Team DDT.
@@ -72,6 +76,7 @@ Comandi singoli:
 | --- | --- |
 | `npm run check` | controlli in sola lettura del pre-push: `test:core`, `tsc`, `lint:check`, `format:check` |
 | `npm run test:core` | test offline su fixture reali e nel runtime Node ufficiale di Paperback (`tests/`, `fixtures/`) |
+| `npm run test:gateway` | test isolati dell’API gateway, dei controlli di rete e dei limiti del backend |
 | `npm run sync:comics` | scarica e adatta i reader Comics dall'upstream fissato |
 | `npm run tsc` | controllo dei tipi |
 | `npm run lint:check` / `npm run lint` | lint (il secondo corregge automaticamente) |

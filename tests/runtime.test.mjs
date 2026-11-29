@@ -2,7 +2,7 @@
 // extensions, their interceptors and the request pipeline, with the network stubbed.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { after, beforeEach, test } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -323,3 +323,207 @@ await test(
     assert.deepEqual(details.pages, ["https://img.example.test/1.jpg"]);
   },
 );
+
+const GATEWAY_ORIGIN = "https://gateway.example.test";
+const GATEWAY_TOKEN = "1".repeat(64);
+const NATIVE_JUIN_CATALOG = "https://www.juinjutsureader.ovh/api/reader/comics/page/";
+const JUIN_CATALOG_SECTION = { id: "juinjutsu_catalog" };
+const juinCatalog = (stub) => catalog(...(stub ? [{ id: 1, stub, name: stub }] : []));
+
+async function installJuinGateway() {
+  const source = sources.JuinJutsu;
+  await install(source);
+  source.gateway.reset();
+  source.clearNetworkCache();
+  const rateSleep = Application.sleep;
+  Application.sleep = (seconds) => (seconds > 1 ? new Promise(() => {}) : rateSleep(seconds));
+  return source;
+}
+
+function gatewayRow(form, id) {
+  return form
+    .getSections()
+    .flatMap((section) => section.items)
+    .find((row) => row.id === id);
+}
+
+function rowAction(form, id, event, ...args) {
+  return Application.SelectorRegistry.selector(gatewayRow(form, id)[event])(...args);
+}
+
+await test("Juin Gateway starts natively and saves credentials only through a submitted secure form", async () => {
+  const source = await installJuinGateway();
+  const form = await source.getSettingsForm();
+  handler = (url) => juinCatalog(url === `${NATIVE_JUIN_CATALOG}1` ? "native" : undefined);
+  assert.equal(gatewayRow(form, "gateway_enabled").value, false);
+  assert.equal(
+    (await source.getDiscoverSectionItems(JUIN_CATALOG_SECTION)).items[0].mangaId,
+    "native",
+  );
+  assert.ok(
+    fetched.every(
+      ({ url, headers }) => url.startsWith(NATIVE_JUIN_CATALOG) && !headers.authorization,
+    ),
+  );
+
+  const connection = gatewayRow(form, "gateway_connection").form;
+  assert.equal(connection.requiresExplicitSubmission, true);
+  assert.equal(gatewayRow(connection, "gateway_token").isSecureEntry, true);
+  await rowAction(connection, "gateway_origin", "onValueChange", "http://gateway.example.test");
+  await rowAction(connection, "gateway_token", "onValueChange", GATEWAY_TOKEN);
+  await assert.rejects(connection.formDidSubmit(), /HTTPS/u);
+  assert.equal(source.gateway.hasToken, false);
+  await rowAction(connection, "gateway_origin", "onValueChange", `${GATEWAY_ORIGIN}/`);
+  await connection.formDidSubmit();
+  assert.equal(source.gateway.origin, GATEWAY_ORIGIN);
+  assert.equal(source.gateway.hasToken, true);
+  assert.equal(Application.getState("tascabile.networkGateway.connection"), undefined);
+  assert.deepEqual(Application.getSecureState("tascabile.networkGateway.connection"), {
+    origin: GATEWAY_ORIGIN,
+    token: GATEWAY_TOKEN,
+  });
+  assert.equal(gatewayRow(gatewayRow(form, "gateway_connection").form, "gateway_token").value, "");
+
+  handler = () => ({ ...juinCatalog(), body: '{"ok":true,"catalogEnabled":true}' });
+  await rowAction(form, "gateway_check", "onSelect");
+  assert.match(gatewayRow(form, "gateway_status").subtitle, /catalogo configurato/u);
+  assert.equal(fetched.at(-1).headers.authorization, `Bearer ${GATEWAY_TOKEN}`);
+  assert.equal(gatewayRow(form, "gateway_enabled").value, false);
+
+  const reopened = await source.getSettingsForm();
+  assert.match(gatewayRow(reopened, "gateway_connection").subtitle, /Token salvato/u);
+  await rowAction(reopened, "gateway_reset", "onSelect");
+  assert.equal(source.gateway.hasToken, false);
+  assert.equal(source.gateway.origin, "");
+  assert.equal(source.gateway.enabled, false);
+});
+
+await test("Juin Gateway coalesces catalogue and search, forwards the token only to the gateway, and invalidates the cache", async () => {
+  const source = await installJuinGateway();
+  const form = await source.getSettingsForm();
+  source.gateway.configure(GATEWAY_ORIGIN, GATEWAY_TOKEN);
+  await rowAction(form, "gateway_enabled", "onValueChange", true);
+  handler = (url) => juinCatalog(url.endsWith("?page=1") ? "mirror" : undefined);
+  const [matched, discover] = await Promise.all([
+    source.getSearchResults({ title: "miRrOr" }),
+    source.getDiscoverSectionItems(JUIN_CATALOG_SECTION),
+  ]);
+  assert.equal(matched.items[0].mangaId, "mirror");
+  assert.equal(discover.items[0].mangaId, "mirror");
+  assert.equal(fetched.length, 2);
+  assert.ok(
+    fetched.every(
+      ({ url, headers }) =>
+        url.startsWith(`${GATEWAY_ORIGIN}/v1/juinjutsu/catalog?`) &&
+        headers.authorization === `Bearer ${GATEWAY_TOKEN}` &&
+        !headers.referer,
+    ),
+  );
+  await source.getSearchResults({ title: "" });
+  assert.equal(fetched.length, 2);
+  await rowAction(form, "gateway_clear_cache", "onSelect");
+  await source.getSearchResults({ title: "" });
+  assert.equal(fetched.length, 4);
+
+  handler = async () => ({
+    ...juinCatalog(),
+    body: await readFile("fixtures/juinjutsu/chapter-pages.json", "utf8"),
+  });
+  const chapter = await source.getChapterDetails({
+    chapterId: "7171",
+    sourceManga: { mangaId: "real" },
+  });
+  assert.equal(chapter.pages.length, 21);
+  assert.match(fetched.at(-1).url, /api\/reader\/chapter\/id\/7171$/u);
+  assert.equal(fetched.at(-1).headers.authorization, undefined);
+});
+
+const gatewayFailures = {
+  "token rifiutato": { status: 401, body: '{"error":"UNAUTHORIZED"}' },
+  "verifica richiesta": { status: 403, body: '{"error":"HUMAN_VERIFICATION_REQUIRED"}' },
+  "accesso negato": { status: 403, body: '{"error":"ACCESS_DENIED"}' },
+  "limite raggiunto": { status: 429, body: '{"error":"RATE_LIMITED"}' },
+  "errore server": { status: 500, body: '{"error":"UPSTREAM_UNAVAILABLE"}' },
+  "schema errato": { status: 200, body: '{"comics":[{"stub":"a"}]}' },
+  "HTML intermedio": {
+    status: 200,
+    body: "<!DOCTYPE html><title>Attendi</title>",
+    headers: { "content-type": "text/html" },
+  },
+  redirect: { status: 200, body: '{"comics":[]}', url: "https://different.example.test/" },
+  "servizio irraggiungibile": undefined,
+};
+
+for (const [scenario, failure] of Object.entries(gatewayFailures)) {
+  await test(`Juin Gateway: ${scenario}, ripartenza dal catalogo nativo senza mescolare pagine`, async () => {
+    const source = await installJuinGateway();
+    source.gateway.configure(GATEWAY_ORIGIN, GATEWAY_TOKEN);
+    source.gateway.setEnabled(true);
+    handler = (url) => {
+      if (url.startsWith(NATIVE_JUIN_CATALOG))
+        return juinCatalog(url.endsWith("/1") ? "native" : undefined);
+      if (url.endsWith("?page=1")) return juinCatalog("mirror");
+      if (!failure) throw new Error("simulated transport unavailable");
+      return { ...juinCatalog(), ...failure };
+    };
+    const result = await source.getSearchResults({ title: "" });
+    assert.deepEqual(
+      result.items.map(({ mangaId }) => mangaId),
+      ["native"],
+    );
+    assert.equal(fetched.length, 4);
+    await source.getSearchResults({ title: "" });
+    assert.equal(fetched.length, 4);
+  });
+}
+
+await test("Juin Gateway stops waiting after its deadline and blocks redirects that carry the gateway token", async () => {
+  const source = await installJuinGateway();
+  source.gateway.configure(GATEWAY_ORIGIN, GATEWAY_TOKEN);
+  source.gateway.setEnabled(true);
+  let timeOut;
+  let settle;
+  let reachedGateway;
+  const reached = new Promise((resolve) => {
+    reachedGateway = resolve;
+  });
+  const originalSleep = Application.sleep;
+  Application.sleep = (seconds) =>
+    seconds > 1
+      ? new Promise((resolve) => {
+          timeOut = resolve;
+        })
+      : originalSleep(seconds);
+  handler = (url) => {
+    if (url.startsWith(NATIVE_JUIN_CATALOG))
+      return juinCatalog(url.endsWith("/1") ? "native" : undefined);
+    return new Promise((resolve) => {
+      settle = resolve;
+      reachedGateway(url);
+    });
+  };
+  const pending = source.getSearchResults({ title: "" });
+  const activeUrl = await reached;
+  const proposed = { url: "https://different.example.test/", method: "GET" };
+  assert.equal(await source.gateway.handleRedirect(proposed, { url: activeUrl }), undefined);
+  assert.equal(
+    await source.gateway.handleRedirect(
+      { ...proposed, headers: { Authorization: `Bearer ${GATEWAY_TOKEN}` } },
+      { url: proposed.url },
+    ),
+    undefined,
+  );
+  assert.equal(
+    await source.gateway.handleRedirect(proposed, { url: NATIVE_JUIN_CATALOG }),
+    proposed,
+  );
+  try {
+    timeOut();
+    assert.deepEqual(
+      (await pending).items.map(({ mangaId }) => mangaId),
+      ["native"],
+    );
+  } finally {
+    settle(juinCatalog("late"));
+  }
+});
