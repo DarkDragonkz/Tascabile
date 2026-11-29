@@ -65,8 +65,9 @@ globalThis.fetch = async (input, init) => {
 };
 
 let sleeps;
-async function install(source) {
+async function install(source, registerRedirectHandler) {
   globalThis.Application = ApplicationPolyfill();
+  if (registerRedirectHandler) Application.setRedirectHandler = registerRedirectHandler;
   sleeps = [];
   // The rate limiter pauses through Application.sleep: record the pause instead of waiting.
   Application.sleep = async (seconds) => {
@@ -350,6 +351,109 @@ function gatewayRow(form, id) {
 function rowAction(form, id, event, ...args) {
   return Application.SelectorRegistry.selector(gatewayRow(form, id)[event])(...args);
 }
+
+await test("Juin Gateway conserva la porta HTTPS dedicata, normalizza 443 e rifiuta i percorsi", async () => {
+  const source = await installJuinGateway();
+  const form = await source.getSettingsForm();
+  const connection = gatewayRow(form, "gateway_connection").form;
+  const setOrigin = (value) => rowAction(connection, "gateway_origin", "onValueChange", value);
+  const setToken = () => rowAction(connection, "gateway_token", "onValueChange", GATEWAY_TOKEN);
+  const stored = () => Application.getSecureState("tascabile.networkGateway.connection");
+
+  await setOrigin("https://example.ddns.net:8445");
+  await setToken();
+  await connection.formDidSubmit();
+  assert.equal(stored().origin, "https://example.ddns.net:8445");
+
+  await setOrigin("https://example.ddns.net:443");
+  await setToken();
+  await connection.formDidSubmit();
+  assert.equal(stored().origin, "https://example.ddns.net");
+
+  await setOrigin("https://example.ddns.net/tascabile");
+  await assert.rejects(connection.formDidSubmit(), {
+    message:
+      "Inserisci un indirizzo HTTPS, anche con porta (es. https://example.ddns.net:8445), senza percorso.",
+  });
+  assert.equal(stored().origin, "https://example.ddns.net");
+  assert.equal(fetched.length, 0);
+});
+
+await test("Juin Gateway con stato vuoto usa gli endpoint nativi per Home, ricerca, scheda e reader", async () => {
+  const source = sources.JuinJutsu;
+  await install(source);
+  source.clearNetworkCache();
+  const form = await source.getSettingsForm();
+  assert.equal(Application.getState("tascabile.networkGateway.enabled"), undefined);
+  assert.equal(Application.getSecureState("tascabile.networkGateway.connection"), undefined);
+  assert.equal(gatewayRow(form, "gateway_enabled").value, false);
+  assert.equal(
+    form.getSections().find(({ id }) => id === "tascabile_network_gateway").header,
+    "Avanzate – Network Gateway (opzionale)",
+  );
+  assert.equal(gatewayRow(form, "gateway_info").title, "Spento per impostazione predefinita.");
+
+  const api = `${new URL(NATIVE_JUIN_CATALOG).origin}/api/reader`;
+  const latestUrl = `${api}/chapters/orderby/desc_created/per_page/30`;
+  const detailUrl = `${api}/comic/stub/choujin-x`;
+  const bodies = new Map(
+    await Promise.all(
+      [
+        [latestUrl, "latest-chapters"],
+        [`${NATIVE_JUIN_CATALOG}1`, "comics-page-1"],
+        [detailUrl, "comic-choujin-x"],
+      ].map(async ([url, name]) => [
+        url,
+        await readFile(`fixtures/juinjutsu/${name}.json`, "utf8"),
+      ]),
+    ),
+  );
+  bodies.set(`${NATIVE_JUIN_CATALOG}2`, '{"comics":[]}');
+  handler = (url, headers) => {
+    assert.equal(headers.authorization, undefined);
+    assert.ok(bodies.has(url), `Unexpected request: ${url}`);
+    return { ...juinCatalog(), body: bodies.get(url) };
+  };
+
+  for (const section of await source.getDiscoverSections()) {
+    assert.ok((await source.getDiscoverSectionItems(section)).items.length > 0, section.id);
+  }
+  const search = await source.getSearchResults({ title: "coppelion" });
+  assert.deepEqual(
+    search.items.map(({ mangaId }) => mangaId),
+    ["coppelion"],
+  );
+  const series = await source.getMangaDetails("choujin-x");
+  assert.equal(series.mangaInfo.primaryTitle, "Choujin X");
+  const [chapter] = await source.getChapters(series);
+  const pagesUrl = `${api}/chapter/id/${chapter.chapterId}`;
+  bodies.set(pagesUrl, await readFile("fixtures/juinjutsu/chapter-pages.json", "utf8"));
+  assert.equal((await source.getChapterDetails(chapter)).pages.length, 21);
+  assert.deepEqual(new Set(fetched.map(({ url }) => url)), new Set(bodies.keys()));
+});
+
+await test("Juin Gateway spento restituisce intatto il redirect nativo al gestore registrato", async () => {
+  const source = sources.JuinJutsu;
+  let registered;
+  await install(source, (selector) => {
+    registered = selector;
+  });
+  assert.equal(source.gateway.enabled, false);
+  assert.ok(registered);
+  const redirect = Application.SelectorRegistry.selector(registered);
+  const proposed = {
+    url: `${NATIVE_JUIN_CATALOG}2`,
+    method: "GET",
+    headers: { accept: "application/json" },
+  };
+  const response = {
+    url: `${NATIVE_JUIN_CATALOG}1`,
+    status: 302,
+    headers: { location: proposed.url },
+    cookies: [],
+  };
+  assert.equal(await redirect(proposed, response), proposed);
+});
 
 await test("Juin Gateway starts natively and saves credentials only through a submitted secure form", async () => {
   const source = await installJuinGateway();

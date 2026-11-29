@@ -118,7 +118,11 @@ export class NetworkGateway<T> {
 
   configure(address: string, accessToken: string): void {
     const origin = gatewayOrigin(address);
-    if (!origin) throw new Error("Inserisci un indirizzo HTTPS senza percorso o parametri.");
+    if (!origin) {
+      throw new Error(
+        "Inserisci un indirizzo HTTPS, anche con porta (es. https://example.ddns.net:8445), senza percorso.",
+      );
+    }
     const current = readConnection();
     const token = accessToken.trim() || (current?.origin === origin ? current.token : "");
     if (!validToken(token)) {

@@ -1,10 +1,8 @@
 # Tascabile Network Gateway
 
-Servizio Node.js 24 per consultare un catalogo Juin Jutsu compatibile con FoOlSlide tramite un endpoint HTTPS autorizzato. Il registro include una singola operazione, `GET /v1/juinjutsu/catalog?page=N`. L’operazione è disabilitata finché l’operatore configura un upstream. Paperback mantiene il percorso nativo per le altre operazioni.
+Servizio opzionale Node.js 24 per il catalogo Juin Jutsu. `GET /v1/juinjutsu/catalog?page=N` è disponibile quando l’operatore configura un endpoint FoOlSlide autorizzato. La modalità predefinita in Paperback è Nativa.
 
-- [Architettura e contratto API](../../docs/NETWORK_GATEWAY.md)
-- [Installazione su Ubuntu e configurazione Paperback](../../docs/NETWORK_GATEWAY_SETUP.md)
-- [Threat model e limiti](../../docs/NETWORK_GATEWAY_SECURITY.md)
+- [Contratto API, sicurezza, installazione, Caddy e rollback](../../docs/NETWORK_GATEWAY.md)
 - [Test e protocollo iPhone](../../docs/NETWORK_GATEWAY_TESTING.md)
 
 Per un controllo locale con Node.js 24, genera un token per il processo, avvia il servizio con il catalogo disabilitato e prova la health check da un altro terminale.

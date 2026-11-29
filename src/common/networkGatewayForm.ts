@@ -80,35 +80,42 @@ export class NetworkGatewayControls<T> {
   ) {}
 
   section(): ReturnType<typeof Section> {
-    return Section({ id: "tascabile_network_gateway", header: "Tascabile Network Gateway" }, [
-      ToggleRow("gateway_enabled", {
-        title: "Abilita Network Gateway",
-        subtitle: this.gateway.enabled ? "Modalità Gateway" : "Modalità nativa",
-        value: this.gateway.enabled,
-        onValueChange: Application.Selector(this as NetworkGatewayControls<T>, "updateEnabled"),
-      }),
-      NavigationRow("gateway_connection", {
-        title: "Configura connessione",
-        subtitle: this.gateway.hasToken ? "Token salvato" : "Indirizzo HTTPS e token di accesso",
-        form: new NetworkGatewayConnectionForm(this.gateway, this.onChange),
-      }),
-      ButtonRow("gateway_check", {
-        title: "Verifica connessione",
-        onSelect: Application.Selector(this as NetworkGatewayControls<T>, "check"),
-      }),
-      LabelRow("gateway_status", {
-        title: "Stato del servizio",
-        subtitle: this.gateway.statusLabel,
-      }),
-      ButtonRow("gateway_clear_cache", {
-        title: "Svuota cache locale",
-        onSelect: Application.Selector(this as NetworkGatewayControls<T>, "clear"),
-      }),
-      ButtonRow("gateway_reset", {
-        title: "Ripristina impostazioni di rete",
-        onSelect: Application.Selector(this as NetworkGatewayControls<T>, "reset"),
-      }),
-    ]);
+    return Section(
+      { id: "tascabile_network_gateway", header: "Avanzate – Network Gateway (opzionale)" },
+      [
+        LabelRow("gateway_info", {
+          title: "Spento per impostazione predefinita.",
+          subtitle: "Serve solo con un tuo servizio e una fonte che autorizza l’accesso.",
+        }),
+        ToggleRow("gateway_enabled", {
+          title: "Abilita Network Gateway",
+          subtitle: this.gateway.enabled ? "Modalità Gateway" : "Modalità nativa",
+          value: this.gateway.enabled,
+          onValueChange: Application.Selector(this as NetworkGatewayControls<T>, "updateEnabled"),
+        }),
+        NavigationRow("gateway_connection", {
+          title: "Configura connessione",
+          subtitle: this.gateway.hasToken ? "Token salvato" : "Indirizzo HTTPS e token di accesso",
+          form: new NetworkGatewayConnectionForm(this.gateway, this.onChange),
+        }),
+        ButtonRow("gateway_check", {
+          title: "Verifica connessione",
+          onSelect: Application.Selector(this as NetworkGatewayControls<T>, "check"),
+        }),
+        LabelRow("gateway_status", {
+          title: "Stato del servizio",
+          subtitle: this.gateway.statusLabel,
+        }),
+        ButtonRow("gateway_clear_cache", {
+          title: "Svuota cache locale",
+          onSelect: Application.Selector(this as NetworkGatewayControls<T>, "clear"),
+        }),
+        ButtonRow("gateway_reset", {
+          title: "Ripristina impostazioni di rete",
+          onSelect: Application.Selector(this as NetworkGatewayControls<T>, "reset"),
+        }),
+      ],
+    );
   }
 
   async updateEnabled(value: boolean): Promise<void> {

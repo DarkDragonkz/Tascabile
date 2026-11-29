@@ -1,0 +1,21 @@
+# Sostituire example.ddns.net con il proprio hostname DDNS.
+https://example.ddns.net:8445 {
+	@gateway {
+		path /healthz /v1/status /v1/juinjutsu/catalog
+	}
+
+	handle @gateway {
+		reverse_proxy 127.0.0.1:8787 {
+			header_up -Cookie
+			header_down -Set-Cookie
+			transport http {
+				dial_timeout 2s
+				response_header_timeout 15s
+			}
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}

@@ -4,8 +4,8 @@
 > Ultima ricognizione: **25 ottobre 2026**. Stato remoto verificato su `main` al commit
 > [`98d6074bab572ccb0fed1f710f2169498280e0cd`](https://github.com/DarkDragonkz/Tascabile/commit/98d6074bab572ccb0fed1f710f2169498280e0cd),
 > poi aggiornato lo stesso giorno con il ripristino della CI (vedi §3, punto 7).
-> Ultimo aggiornamento: **29 novembre 2026**, integrazione locale del Network Gateway (§3, punto 19),
-> su `main` a `d5712ee655c386827d7c8b888d616c1b63da2bc1` con modifiche locali non ancora committate.
+> Ultimo aggiornamento: **29 novembre 2026**, revisione del Network Gateway (§3, punto 19),
+> su `main` a `65ba568` con modifiche locali non ancora committate.
 > Questo documento descrive il contesto storico e lo stato osservato a quella data:
 > **il codice e lo stato Git attuali restano la fonte di verità**. Se sono cambiati, aggiornare anche questo file.
 
@@ -90,7 +90,7 @@ Questa è una cronologia sintetica, non un invito a ripetere modifiche già appl
     - *Manutenzione:* Phoenix sul dominio canonico `www.phoenixscans.com` (prima ogni chiamata faceva un 301); rimossi `chai`, `@types/chai`, `jpeg-js`, `upng-js`, `@types/upng-js`, `stemmer`, `fastest-levenshtein` (mai importati, nemmeno dai Comics generati: `chai` resta come dipendenza interna del toolchain) e `isMissingPage`; GitHub Actions fissate agli SHA dei tag in uso; `.claude/skills/` esclusa da oxfmt; `.gitignore` separa segreti (`.env.*`, `*.har`), impostazioni personali di Claude Code e cache; il pre-push esegue `npm run check` (nessun sync né bundle).
     - Versioni: fansub `1.3.0`, MangaWorld `alpha.42`, Niadd `1.1.3`, Juin/Shinobi/Shinigami `1.0.2`, BatCave `1.4.12.9`, RCO `1.4.15.9`. Test offline: 80 → 120.
 
-19. **29 novembre — Network Gateway in locale.** Juin Jutsu `1.1.0` usa il gateway opzionale per catalogo e ricerca con un mirror FoOlSlide autorizzato. Il backend Node 24 si trova in `server/network-gateway/` e parte con l’upstream disabilitato. Il client ricade sul catalogo nativo in caso di errore. Le prove su iPhone e Docker/Ubuntu sono ancora da eseguire. Architettura, audit, installazione e rollback sono in [docs/NETWORK_GATEWAY.md](docs/NETWORK_GATEWAY.md).
+19. **29 novembre — Network Gateway opzionale.** Juin Jutsu `1.1.0` ha introdotto il gateway per catalogo e ricerca tramite endpoint FoOlSlide autorizzato. In `1.1.1` le impostazioni sono nella sezione **Avanzate – Network Gateway (opzionale)**. La modalità nativa è predefinita e il progetto non dispone di un upstream autorizzato. Il backend Node 24 si trova in `server/network-gateway/`. Contratto, sicurezza, installazione e collaudo sono documentati nella [guida del Network Gateway](docs/NETWORK_GATEWAY.md).
 
 ## 4. Architettura e file da conoscere
 

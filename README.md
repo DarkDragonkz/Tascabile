@@ -46,7 +46,7 @@ I reader Comics vengono sincronizzati durante la build da [`Nicartjay/PaperbackE
 
 ### Network Gateway opzionale
 
-Juin Jutsu Team può usare un gateway separato per il catalogo e la ricerca, con un endpoint FoOlSlide autorizzato e configurato dall’operatore. La modalità iniziale usa la rete nativa di Paperback. [Architettura, installazione e prove su iPhone](docs/NETWORK_GATEWAY.md).
+Juin Jutsu Team offre un Network Gateway opzionale e spento per impostazione predefinita. [Guida del Network Gateway](docs/NETWORK_GATEWAY.md).
 
 ## Limiti noti
 
