@@ -79,6 +79,7 @@ try {
     http: status.status,
     batcave: entry?.enabled ?? false,
     solver: entry?.solverConfigured ?? false,
+    sourceTransport: status.data.sourceTransport ?? "-",
   });
   if (!entry?.enabled) throw new Error("BatCave is not enabled: set GATEWAY_SOURCES=batcave");
 

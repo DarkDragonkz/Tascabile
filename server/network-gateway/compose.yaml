@@ -6,7 +6,7 @@ services:
     build:
       context: .
       args:
-        NODE_IMAGE: ${NODE_IMAGE:-node:24-bookworm-slim}
+        NODE_IMAGE: ${NODE_IMAGE:-node:24-trixie-slim}
     environment:
       GATEWAY_HOST: 0.0.0.0
       GATEWAY_PORT: "8787"
@@ -28,6 +28,9 @@ services:
       - tascabile-net
     init: true
     read_only: true
+    # curl writes nothing to disk (no cookie jar); a small /tmp only as a safety margin.
+    tmpfs:
+      - /tmp:size=4m,mode=1777
     cap_drop:
       - ALL
     security_opt:

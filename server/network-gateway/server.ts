@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 
 import { type GatewayConfig, MAX_PAGE, TOKEN_PATTERN } from "./config.ts";
+import { createCurlTransport, type SourceFetch } from "./curl-transport.ts";
 import { GatewayError } from "./errors.ts";
 import { createHttpsProvider, type ProviderOptions } from "./https-provider.ts";
 import { Semaphore, SourceSession } from "./session.ts";
@@ -18,6 +19,10 @@ interface GatewayOptions extends Pick<ProviderOptions, "request" | "resolve" | "
   logger?: (event: Record<string, string | number>) => void;
   /** Replaces the FlareSolverr client built from the configuration (tests). */
   solver?: Solver;
+  /** Replaces the curl transport of the source sessions (tests). */
+  sourceFetch?: SourceFetch;
+  /** Reported by /v1/status, e.g. "curl 8.14.1 OpenSSL/3.5.9". */
+  sourceTransport?: string;
   now?: () => number;
   renewTimeoutMs?: number;
   cooldownMs?: number;
@@ -121,10 +126,12 @@ export function createGateway(config: GatewayConfig, options: GatewayOptions = {
 
   const solver = options.solver ?? (config.solver && createFlareSolverr(config.solver));
   const renewalGate = new Semaphore(1, 16);
+  const transport = options.sourceFetch ?? createCurlTransport({ resolve: options.resolve });
   const sessions = new Map(
     config.sources.map((id) => [
       id,
       new SourceSession(SOURCE_REGISTRY[id]!, {
+        transport,
         solver: solver || undefined,
         renewalGate,
         fetchTimeoutMs: config.fetchTimeoutMs,
@@ -133,8 +140,6 @@ export function createGateway(config: GatewayConfig, options: GatewayOptions = {
         now: options.now,
         signal: options.signal,
         logger: options.logger,
-        resolve: options.resolve,
-        request: options.request,
       }),
     ]),
   );
@@ -208,7 +213,12 @@ export function createGateway(config: GatewayConfig, options: GatewayOptions = {
         return send(
           response,
           200,
-          JSON.stringify({ ok: true, catalogEnabled: !!provider, sources: sourceStatus() }),
+          JSON.stringify({
+            ok: true,
+            catalogEnabled: !!provider,
+            sources: sourceStatus(),
+            sourceTransport: sessions.size ? (options.sourceTransport ?? null) : null,
+          }),
         );
       }
       if (url === "/v1/metrics") {
