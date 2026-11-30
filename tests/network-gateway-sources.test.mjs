@@ -12,6 +12,8 @@ import { readConfig } from "../server/network-gateway/config.ts";
 import { createGateway } from "../server/network-gateway/server.ts";
 import { parseSolverUrl } from "../server/network-gateway/solver.ts";
 import {
+  imageUrl,
+  parseImageRequest,
   parseSourceList,
   parseSourceRequest,
   SOURCE_REGISTRY,
@@ -126,7 +128,7 @@ async function setup(
     request: (url, options, callback) => {
       // Pinned TLS leg replaced by the local origin; the pinning itself is still checked.
       assert.equal(url.protocol, "https:");
-      assert.equal(url.hostname, "batcave.biz");
+      assert.ok(["batcave.biz", "img.batcave.biz"].includes(url.hostname), url.hostname);
       assert.equal(options.rejectUnauthorized, true);
       assert.equal(options.agent, false);
       options.lookup(url.hostname, {}, (error, address) => {
@@ -165,9 +167,15 @@ async function setup(
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: raw ?? JSON.stringify(envelope),
     });
+  const fetchImage = (envelope, { token = TOKEN, source = "batcave", raw } = {}) =>
+    fetch(`${origin}/v1/sources/${source}/image`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: raw ?? JSON.stringify(envelope),
+    });
   const get = (path) =>
     fetch(`${origin}${path}`, { headers: { authorization: `Bearer ${TOKEN}` } });
-  return { origin, fetchSource, get, upstreamCalls, solverCalls, logs };
+  return { origin, fetchSource, fetchImage, get, upstreamCalls, solverCalls, logs };
 }
 
 async function expectError(response, status, code) {
@@ -273,13 +281,15 @@ test("T1 HTTP: refused requests never reach the source, allowed ones are forward
   assert.equal(forwarded.headers.cookie, "__guard_id=id1; __guard_trust=trust1; PHPSESSID=sess1");
 
   const status = await (await get("/v1/status")).json();
-  assert.deepEqual(status.sources, [{ id: "batcave", enabled: true, solverConfigured: true }]);
+  assert.deepEqual(status.sources, [
+    { id: "batcave", enabled: true, solverConfigured: true, images: true },
+  ]);
 });
 
 test("T1 status: sources are off unless listed, and the solver is reported separately", async (t) => {
   const { get, fetchSource } = await setup(t, { env: { GATEWAY_SOURCES: "" } });
   assert.deepEqual((await (await get("/v1/status")).json()).sources, [
-    { id: "batcave", enabled: false, solverConfigured: false },
+    { id: "batcave", enabled: false, solverConfigured: false, images: true },
   ]);
   await expectError(await fetchSource(home), 404, "UNKNOWN_SOURCE");
 });
@@ -675,4 +685,147 @@ test("status reports the source transport only when sources are enabled", async 
     env: { GATEWAY_SOURCES: "" },
   });
   assert.equal((await (await off.get("/v1/status")).json()).sourceTransport, null);
+});
+
+// ---------------------------------------------------------------- T7 images
+
+const PAGE_IMAGE =
+  "https://img.batcave.biz/img/34/33758/276264/1-c494ef7b937de3961685f9bd638ffada.jpg?s=6Lzo3pHI5KfcV6ZBmJwARg";
+const COVER = "https://batcave.biz/uploads/posts/hd/33758.webp";
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(512, 7)]);
+
+/** Images answer only with the trust cookie, like the pages. */
+function imageSite(extra) {
+  return (incoming, response) => {
+    if (extra && extra(incoming, response)) return;
+    const trusted = (incoming.headers.cookie ?? "").includes("__guard_trust=trust1");
+    if (incoming.url.startsWith("/img/") || incoming.url.startsWith("/uploads/")) {
+      if (!trusted) return html(response, DLE_GUARD);
+      response.writeHead(200, { "content-type": "image/jpeg" });
+      return response.end(JPEG);
+    }
+    return guardedSite()(incoming, response);
+  };
+}
+
+test("T7 registry: only the image hosts and paths of the source", () => {
+  assert.equal(imageUrl(BATCAVE, PAGE_IMAGE)?.href, PAGE_IMAGE);
+  assert.equal(imageUrl(BATCAVE, COVER)?.href, COVER);
+  for (const bad of [
+    "http://img.batcave.biz/img/34/33758/276264/1-c494ef7b937de3961685f9bd638ffada.jpg",
+    "https://img.batcave.biz:8443/img/34/33758/276264/1-c494ef7b937de3961685f9bd638ffada.jpg",
+    "https://evil.example/img/34/33758/276264/1-c494ef7b937de3961685f9bd638ffada.jpg",
+    "https://img.batcave.biz/etc/passwd",
+    "https://batcave.biz/uploads/../engine/ajax/controller.php",
+    "https://batcave.biz/uploads/posts/a.html",
+    "https://batcave.biz/33758-batman-2025.html",
+    "https://user:pw@batcave.biz/uploads/a.webp",
+    "https://93.184.216.34/uploads/a.webp",
+    42,
+  ]) {
+    assert.equal(imageUrl(BATCAVE, bad), undefined, String(bad));
+  }
+  assert.throws(
+    () => parseImageRequest(BATCAVE, { url: COVER, method: "GET" }),
+    /INVALID_REQUEST/u,
+  );
+  assert.throws(() => parseImageRequest(BATCAVE, [COVER]), /INVALID_REQUEST/u);
+  assert.equal(parseImageRequest(BATCAVE, { url: COVER }).href, COVER);
+});
+
+test("T7 image: bytes with the session cookies, a cold session renewed once", async (t) => {
+  const { fetchImage, upstreamCalls, solverCalls, logs, get } = await setup(t, {
+    solver: () => solved(),
+    site: imageSite(),
+  });
+  const response = await fetchImage({ url: PAGE_IMAGE });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "image/jpeg");
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.ok(Buffer.from(await response.arrayBuffer()).equals(JPEG));
+  assert.equal(solverCalls.length, 1);
+  const call = upstreamCalls.at(-1);
+  assert.equal(
+    call.path,
+    "/img/34/33758/276264/1-c494ef7b937de3961685f9bd638ffada.jpg?s=6Lzo3pHI5KfcV6ZBmJwARg",
+  );
+  assert.match(call.headers.cookie, /__guard_trust=trust1/u);
+  assert.equal(call.headers["user-agent"], SOLVER_UA);
+  assert.equal(call.headers["sec-fetch-dest"], "image");
+  assert.equal(call.headers.referer, "https://batcave.biz/");
+  // Covers use the same route.
+  const cover = await fetchImage({ url: COVER });
+  assert.equal(cover.status, 200);
+  assert.equal(solverCalls.length, 1, "the warm session is reused");
+  const metrics = await (await get("/v1/metrics")).json();
+  assert.equal(metrics.sources.batcave.images, 2);
+  assert.ok(logs.some((event) => event.event === "source_image" && event.result === "OK"));
+  assert.ok(!JSON.stringify(logs).includes("trust1"), "no cookies in the logs");
+});
+
+test("T7 image: refused URLs never reach the source; errors are JSON", async (t) => {
+  const { fetchImage, upstreamCalls } = await setup(t, {
+    solver: () => solved(),
+    site: imageSite((incoming, response) => {
+      if (incoming.url.startsWith("/uploads/text.webp")) {
+        html(response, "<html>not an image</html>");
+        return true;
+      }
+      if (incoming.url.startsWith("/uploads/missing.webp")) {
+        response.writeHead(404, { "content-type": "text/html" });
+        response.end("<title>404</title>");
+        return true;
+      }
+      if (incoming.url.startsWith("/uploads/big.webp")) {
+        response.writeHead(200, { "content-type": "image/webp" });
+        response.end(Buffer.alloc(12 * 1024 * 1024 + 1));
+        return true;
+      }
+      return false;
+    }),
+  });
+  await expectError(
+    await fetchImage({ url: "https://evil.example/a.jpg" }),
+    400,
+    "INVALID_REQUEST",
+  );
+  await expectError(await fetchImage({ url: COVER, extra: 1 }), 400, "INVALID_REQUEST");
+  assert.equal(upstreamCalls.length, 0, "nothing reached the source");
+  await expectError(
+    await fetchImage({ url: COVER }, { token: "c".repeat(64) }),
+    401,
+    "UNAUTHORIZED",
+  );
+  await expectError(await fetchImage({ url: COVER }, { source: "nope" }), 404, "UNKNOWN_SOURCE");
+  await expectError(
+    await fetchImage({ url: "https://batcave.biz/uploads/text.webp" }),
+    502,
+    "UPSTREAM_INVALID",
+  );
+  await expectError(
+    await fetchImage({ url: "https://batcave.biz/uploads/missing.webp" }),
+    404,
+    "NOT_FOUND",
+  );
+  await expectError(
+    await fetchImage({ url: "https://batcave.biz/uploads/big.webp" }),
+    413,
+    "UPSTREAM_TOO_LARGE",
+  );
+});
+
+test("T7 image: still challenged after renewal, or no solver, is HUMAN_VERIFICATION_REQUIRED", async (t) => {
+  const always = await setup(t, {
+    solver: () =>
+      solved({ cookies: [{ name: "__guard_trust", value: "stale", domain: "batcave.biz" }] }),
+    site: imageSite(),
+  });
+  await expectError(
+    await always.fetchImage({ url: PAGE_IMAGE }),
+    403,
+    "HUMAN_VERIFICATION_REQUIRED",
+  );
+  assert.equal(always.solverCalls.length, 1, "one renewal, one retry, no loop");
+  const bare = await setup(t, { site: imageSite() });
+  await expectError(await bare.fetchImage({ url: PAGE_IMAGE }), 403, "HUMAN_VERIFICATION_REQUIRED");
 });

@@ -188,7 +188,7 @@ test("HTTP health and authenticated status remain usable with the provider disab
   assert.deepEqual(await (await get("/v1/status")).json(), {
     ok: true,
     catalogEnabled: false,
-    sources: [{ id: "batcave", enabled: false, solverConfigured: false }],
+    sources: [{ id: "batcave", enabled: false, solverConfigured: false, images: true }],
     sourceTransport: null,
   });
   await expectError(await get(`${CATALOG}1`), 503, "CATALOG_DISABLED");

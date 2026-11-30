@@ -7,12 +7,14 @@ import { GatewayError } from "./errors.ts";
 import { createHttpsProvider, type ProviderOptions } from "./https-provider.ts";
 import { Semaphore, SourceSession } from "./session.ts";
 import { createFlareSolverr, type Solver } from "./solver.ts";
-import { parseSourceRequest, SOURCE_REGISTRY } from "./sources.ts";
+import { parseImageRequest, parseSourceRequest, SOURCE_REGISTRY } from "./sources.ts";
 
 const CATALOG_PATH = "/v1/juinjutsu/catalog";
 const CACHE_MS = 30_000;
 const MAX_CONCURRENT = 4;
 const SOURCE_FETCH = /^\/v1\/sources\/([a-z\d-]{1,32})\/fetch$/u;
+// Same envelope rules as /fetch, body `{"url": "..."}`; the reply is the image itself.
+const SOURCE_IMAGE = /^\/v1\/sources\/([a-z\d-]{1,32})\/image$/u;
 const MAX_ENVELOPE_BYTES = 64 * 1024;
 
 interface GatewayOptions extends Pick<ProviderOptions, "request" | "resolve" | "signal"> {
@@ -63,8 +65,20 @@ function send(response: ServerResponse, status: number, body: string): void {
   response.end(body);
 }
 
+function sendImage(response: ServerResponse, contentType: string, body: Buffer): void {
+  response.writeHead(200, {
+    "cache-control": "no-store",
+    "content-type": contentType,
+    "content-length": body.length,
+    "x-content-type-options": "nosniff",
+  });
+  response.end(body);
+}
+
 function validateRequest(request: IncomingMessage): void {
-  const fetchRoute = request.method === "POST" && SOURCE_FETCH.test(request.url ?? "");
+  const fetchRoute =
+    request.method === "POST" &&
+    (SOURCE_FETCH.test(request.url ?? "") || SOURCE_IMAGE.test(request.url ?? ""));
   const length = request.headers["content-length"];
   if (
     (request.method !== "GET" && request.method !== "HEAD" && !fetchRoute) ||
@@ -111,6 +125,8 @@ function catalogPage(url: string): number {
 export function createGateway(config: GatewayConfig, options: GatewayOptions = {}): Server {
   const expected = digest(config.token);
   const allowAuthenticated = rateLimiter(24, 120);
+  // A chapter is dozens of images: their own budget, so pages and the iPhone are not starved.
+  const allowImage = rateLimiter(48, 300);
   const allowUnauthorized = rateLimiter(10, 60);
   const cache = new Map<number, { body: string; expires: number }>();
   const pending = new Map<number, Promise<string>>();
@@ -149,6 +165,8 @@ export function createGateway(config: GatewayConfig, options: GatewayOptions = {
       id,
       enabled: sessions.has(id),
       solverConfigured: !!solver,
+      // The source has an image route (POST /v1/sources/{id}/image).
+      images: !!SOURCE_REGISTRY[id]!.images,
     }));
   }
 
@@ -185,13 +203,16 @@ export function createGateway(config: GatewayConfig, options: GatewayOptions = {
     let status = 200;
     let logCatalog = false;
     let logSource: string | undefined;
+    let logEvent = "source_fetch";
     try {
       validateRequest(request);
       const url = request.url ?? "";
       if (url === "/healthz" && request.method !== "POST") {
         return send(response, 200, '{"ok":true}');
       }
-      const sourceId = request.method === "POST" ? SOURCE_FETCH.exec(url)?.[1] : undefined;
+      const imageId = request.method === "POST" ? SOURCE_IMAGE.exec(url)?.[1] : undefined;
+      const sourceId =
+        request.method === "POST" ? (SOURCE_FETCH.exec(url)?.[1] ?? imageId) : undefined;
       const envelope = sourceId === undefined ? undefined : await readEnvelope(request);
       if (request.method !== "GET" && sourceId === undefined) {
         throw new GatewayError("INVALID_REQUEST");
@@ -199,8 +220,19 @@ export function createGateway(config: GatewayConfig, options: GatewayOptions = {
       if (!authorized(request, expected)) {
         throw new GatewayError(allowUnauthorized() ? "UNAUTHORIZED" : "RATE_LIMITED");
       }
-      if (!allowAuthenticated()) throw new GatewayError("RATE_LIMITED");
+      if (!(imageId !== undefined ? allowImage() : allowAuthenticated())) {
+        throw new GatewayError("RATE_LIMITED");
+      }
       if (options.signal?.aborted) throw new GatewayError("BUSY");
+      if (imageId !== undefined) {
+        const session = sessions.get(imageId);
+        if (!session) throw new GatewayError("UNKNOWN_SOURCE");
+        logSource = imageId;
+        logEvent = "source_image";
+        const image = await session.image(parseImageRequest(session.source, envelope));
+        if (!response.destroyed) sendImage(response, image.contentType, image.body);
+        return;
+      }
       if (sourceId !== undefined) {
         const session = sessions.get(sourceId);
         if (!session) throw new GatewayError("UNKNOWN_SOURCE");
@@ -255,7 +287,7 @@ export function createGateway(config: GatewayConfig, options: GatewayOptions = {
     } finally {
       if (logSource !== undefined) {
         options.logger?.({
-          event: "source_fetch",
+          event: logEvent,
           source: logSource,
           status,
           elapsedMs: Math.round(performance.now() - start),
