@@ -189,6 +189,7 @@ test("HTTP health and authenticated status remain usable with the provider disab
     ok: true,
     catalogEnabled: false,
     sources: [{ id: "batcave", enabled: false, solverConfigured: false }],
+    sourceTransport: null,
   });
   await expectError(await get(`${CATALOG}1`), 503, "CATALOG_DISABLED");
   assert.equal(calls.length, 0);

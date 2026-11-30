@@ -1,4 +1,5 @@
 import { readConfig } from "./config.ts";
+import { curlVersion } from "./curl-transport.ts";
 import { createGateway } from "./server.ts";
 
 function log(event: Record<string, string | number>): void {
@@ -7,8 +8,22 @@ function log(event: Record<string, string | number>): void {
 
 try {
   const config = readConfig();
+  let sourceTransport: string | undefined;
+  if (config.sources.length) {
+    // Source sessions need the image's curl: refuse to start without it.
+    try {
+      sourceTransport = await curlVersion();
+    } catch {
+      throw new Error("curl not found: source sessions need /usr/bin/curl (see Dockerfile)");
+    }
+    log({ event: "source_transport", transport: sourceTransport });
+  }
   const controller = new AbortController();
-  const server = createGateway(config, { logger: log, signal: controller.signal });
+  const server = createGateway(config, {
+    logger: log,
+    signal: controller.signal,
+    sourceTransport,
+  });
   const stop = () => {
     if (controller.signal.aborted) return;
     controller.abort();

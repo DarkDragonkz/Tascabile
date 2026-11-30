@@ -1,10 +1,10 @@
 import type { IncomingHttpHeaders } from "node:http";
 
 import { detectChallenge, isRealPage } from "./challenge.ts";
+import type { SourceFetch } from "./curl-transport.ts";
 import { GatewayError } from "./errors.ts";
 import type { Solver } from "./solver.ts";
 import { type SourceDefinition, type SourceRequest, sourceUrl } from "./sources.ts";
-import { pinnedRequest, type UpstreamTransport } from "./upstream.ts";
 
 export const MAX_SOURCE_BODY_BYTES = 4 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
@@ -12,6 +12,7 @@ const MAX_COOKIES = 64;
 const PER_SOURCE_CONCURRENCY = 4;
 const PER_SOURCE_QUEUE = 32;
 const FALLBACK_USER_AGENT = "TascabileNetworkGateway/1";
+const NAVIGATION_HEADERS = /^(?:sec-fetch-[\w-]+|origin)$/u;
 
 export type SessionLogger = (event: Record<string, string | number>) => void;
 
@@ -67,7 +68,9 @@ export class Semaphore {
   }
 }
 
-export interface SessionOptions extends UpstreamTransport {
+export interface SessionOptions {
+  /** HTTPS exchange with the source (curl in production). */
+  transport: SourceFetch;
   solver?: Solver;
   /** Shared by every source: one Chromium renewal at a time. */
   renewalGate: Semaphore;
@@ -274,7 +277,11 @@ export class SourceSession {
       ...request.headers,
       "user-agent": this.userAgent ?? FALLBACK_USER_AGENT,
     };
-    if (method === "GET") delete headers["content-type"];
+    if (method === "GET") {
+      delete headers["content-type"];
+      // Chrome sends Origin on POST, not on a GET navigation.
+      delete headers.origin;
+    }
     const now = this.now();
     const jar = [...this.cookies]
       .filter(([, cookie]) => cookie.expires === undefined || cookie.expires > now)
@@ -310,23 +317,53 @@ export class SourceSession {
     }
   }
 
+  private challenged(
+    response: { status: number; headers: IncomingHttpHeaders; body: Buffer },
+    url: URL,
+  ): boolean {
+    const contentType = first(response.headers["content-type"]).trim();
+    const type = contentType.split(";", 1)[0]!.trim().toLowerCase();
+    const text = textual(type) ? decode(response.body, contentType) : "";
+    return (
+      detectChallenge(
+        this.source,
+        { status: response.status, headers: response.headers, body: text },
+        url,
+      ) !== undefined
+    );
+  }
+
   private async exchange(request: SourceRequest): Promise<Exchange> {
     const signal = this.signal(this.options.fetchTimeoutMs);
+    const deadline = Date.now() + this.options.fetchTimeoutMs;
     let url = request.url;
     let method: string = request.method;
     let body = request.body;
+    let navigation = true;
     for (let hop = 0; ; hop++) {
-      const response = await pinnedRequest(
-        url,
-        {
+      const send = () => {
+        const headers = this.headersFor(request, method);
+        if (!navigation) {
+          for (const name of Object.keys(headers)) {
+            if (NAVIGATION_HEADERS.test(name)) delete headers[name];
+          }
+        }
+        return this.options.transport(url, {
           method,
-          headers: this.headersFor(request, method),
+          headers,
           body,
           maxBytes: MAX_SOURCE_BODY_BYTES,
           signal,
-        },
-        this.options,
-      );
+          timeoutMs: Math.max(1_000, deadline - Date.now()),
+        });
+      };
+      let response = await send();
+      // Navigation headers over HTTP/1.1 are refused by Cloudflare, accepted over HTTP/2:
+      // after a fallback to HTTP/1.1, repeat once without them.
+      if (navigation && !response.httpVersion.startsWith("2") && this.challenged(response, url)) {
+        navigation = false;
+        response = await send();
+      }
       this.storeCookies(response.headers);
       const contentType = first(response.headers["content-type"]).trim();
       const type = contentType.split(";", 1)[0]!.trim().toLowerCase();

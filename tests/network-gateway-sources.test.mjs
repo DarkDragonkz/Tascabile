@@ -16,6 +16,7 @@ import {
   parseSourceRequest,
   SOURCE_REGISTRY,
 } from "../server/network-gateway/sources.ts";
+import { pinnedRequest } from "../server/network-gateway/upstream.ts";
 
 const TOKEN = "b".repeat(64);
 const BATCAVE = SOURCE_REGISTRY.batcave;
@@ -86,7 +87,10 @@ function guardedSite(trust = () => "trust1") {
   };
 }
 
-async function setup(t, { site, solver, env = {}, resolve, now, cooldownMs } = {}) {
+async function setup(
+  t,
+  { site, solver, env = {}, resolve, now, cooldownMs, httpVersion = "2", sourceTransport } = {},
+) {
   const upstreamCalls = [];
   const upstream = await listen(
     t,
@@ -117,6 +121,25 @@ async function setup(t, { site, solver, env = {}, resolve, now, cooldownMs } = {
       }),
     )}/v1`;
   }
+  const transport = {
+    resolve: resolve ?? (async () => ["93.184.216.34"]),
+    request: (url, options, callback) => {
+      // Pinned TLS leg replaced by the local origin; the pinning itself is still checked.
+      assert.equal(url.protocol, "https:");
+      assert.equal(url.hostname, "batcave.biz");
+      assert.equal(options.rejectUnauthorized, true);
+      assert.equal(options.agent, false);
+      options.lookup(url.hostname, {}, (error, address) => {
+        assert.ifError(error);
+        assert.equal(address, "93.184.216.34");
+      });
+      return request(
+        `${upstream}${url.pathname}${url.search}`,
+        { method: options.method, headers: options.headers, signal: options.signal },
+        callback,
+      );
+    },
+  };
   const logs = [];
   const gateway = createGateway(
     readConfig({
@@ -126,26 +149,13 @@ async function setup(t, { site, solver, env = {}, resolve, now, cooldownMs } = {
       ...env,
     }),
     {
-      resolve: resolve ?? (async () => ["93.184.216.34"]),
       logger: (event) => logs.push(event),
       now,
       cooldownMs,
-      request: (url, options, callback) => {
-        // Pinned TLS leg replaced by the local origin; the pinning itself is still checked.
-        assert.equal(url.protocol, "https:");
-        assert.equal(url.hostname, "batcave.biz");
-        assert.equal(options.rejectUnauthorized, true);
-        assert.equal(options.agent, false);
-        options.lookup(url.hostname, {}, (error, address) => {
-          assert.ifError(error);
-          assert.equal(address, "93.184.216.34");
-        });
-        return request(
-          `${upstream}${url.pathname}${url.search}`,
-          { method: options.method, headers: options.headers, signal: options.signal },
-          callback,
-        );
-      },
+      sourceTransport,
+      // Same exchange contract as the curl transport (tested on its own), over a local origin.
+      sourceFetch: (url, init) =>
+        pinnedRequest(url, init, transport).then((response) => ({ ...response, httpVersion })),
     },
   );
   const origin = await listen(t, gateway);
@@ -627,4 +637,42 @@ test("T4 envelope: oversized, chunked or non-JSON bodies are refused before auth
     400,
     "INVALID_REQUEST",
   );
+});
+
+test("headers: Origin only with POST; after an HTTP/1.1 fallback, navigation headers are dropped once", async (t) => {
+  const plain = await setup(t, { solver: () => solved() });
+  await plain.fetchSource(home);
+  assert.equal(plain.upstreamCalls.at(-1).headers.origin, undefined);
+  assert.equal(plain.upstreamCalls.at(-1).headers["sec-fetch-mode"], "navigate");
+  await plain.fetchSource({ method: "POST", url: "https://batcave.biz/comix/", body: "a=b" });
+  assert.equal(plain.upstreamCalls.at(-1).headers.origin, "https://batcave.biz");
+
+  // Over HTTP/1.1 Cloudflare refuses navigation headers: one repeat without them, no renewal.
+  const fallback = await setup(t, {
+    httpVersion: "1.1",
+    solver: () => solved(),
+    site: (incoming, response) => {
+      if (incoming.headers["sec-fetch-mode"]) {
+        return html(response, CLOUDFLARE, 403, { server: "cloudflare", "cf-ray": "1-MXP" });
+      }
+      return guardedSite()(incoming, response);
+    },
+  });
+  assert.equal((await fallback.fetchSource(home)).status, 200);
+  assert.equal(fallback.solverCalls.length, 1);
+  assert.equal(fallback.upstreamCalls.length, 2);
+  assert.equal(fallback.upstreamCalls[1].headers["sec-fetch-mode"], undefined);
+});
+
+test("status reports the source transport only when sources are enabled", async (t) => {
+  const on = await setup(t, { sourceTransport: "curl 8.14.1 OpenSSL/3.5.9" });
+  assert.equal(
+    (await (await on.get("/v1/status")).json()).sourceTransport,
+    "curl 8.14.1 OpenSSL/3.5.9",
+  );
+  const off = await setup(t, {
+    sourceTransport: "curl 8.14.1 OpenSSL/3.5.9",
+    env: { GATEWAY_SOURCES: "" },
+  });
+  assert.equal((await (await off.get("/v1/status")).json()).sourceTransport, null);
 });

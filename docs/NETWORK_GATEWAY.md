@@ -36,7 +36,8 @@ Il backend usa TypeScript e i moduli HTTP, TLS, DNS, zlib e crypto di Node 24, s
 | `session.ts` | Cookie jar, User-Agent, rinnovo single-flight, cooldown, redirect, limiti di concorrenza. |
 | `challenge.ts` | Riconoscimento di verifiche Cloudflare e pagine intermedie del sito, validazione della pagina di warm-up. |
 | `solver.ts` | Client FlareSolverr (`request.get`). |
-| `upstream.ts`, `https-provider.ts` | Trasporto HTTPS verso IP pubblici verificati, con pinning dell’indirizzo e certificato validato. |
+| `curl-transport.ts` | Trasporto delle sessioni delle fonti: curl dell’immagine, con DNS e controllo degli IP in Node e connessione solo all’indirizzo verificato. |
+| `https-provider.ts`, `upstream.ts` | Trasporto HTTPS di Node verso IP pubblici verificati: catalogo Juin Jutsu (`https-provider.ts`) e trasporto sostituibile nei test delle sessioni (`upstream.ts`). |
 | `catalog.ts` | Validazione del catalogo FoOlSlide di Juin Jutsu. |
 
 Lato Paperback, `src/common/networkGateway.ts` contiene la connessione condivisa (`GatewayConnection`), il catalogo di Juin Jutsu (`NetworkGateway`) e il trasporto delle fonti (`SourceGateway`). `src/common/networkGatewayForm.ts` contiene la sezione **Avanzate – Network Gateway (opzionale)** delle impostazioni.
@@ -46,7 +47,7 @@ Lato Paperback, `src/common/networkGateway.ts` contiene la connessione condivisa
 | Operazione | Autenticazione | Risposta `200` |
 | --- | --- | --- |
 | `GET /healthz`, `HEAD /healthz` | Pubblica | `GET` restituisce `{"ok":true}`. |
-| `GET /v1/status` | Bearer | `{"ok":true,"catalogEnabled":false,"sources":[{"id":"batcave","enabled":true,"solverConfigured":true}]}`. `sources` elenca tutte le fonti del registro: `enabled` vale `true` se la fonte è in `GATEWAY_SOURCES`. |
+| `GET /v1/status` | Bearer | `{"ok":true,"catalogEnabled":false,"sources":[{"id":"batcave","enabled":true,"solverConfigured":true}]}`. `sources` elenca tutte le fonti del registro: `enabled` vale `true` se la fonte è in `GATEWAY_SOURCES`. `sourceTransport` riporta curl e libreria TLS (per esempio `"curl 8.14.1 OpenSSL/3.5.9"`) quando c’è almeno una fonte abilitata, altrimenti `null`. |
 | `GET /v1/juinjutsu/catalog?page=1` | Bearer | `{"comics":[...]}`, pagine da `1` a `20`, al massimo 30 record. |
 | `POST /v1/sources/{id}/fetch` | Bearer | Vedi sotto. |
 | `GET /v1/metrics` | Bearer | Contatori del catalogo (`requests`, `failures`, `attempts`, `cacheHits`, `coalesced`, `inFlight`) e `sources.{id}` con `requests`, `challenges`, `renewalsOk`, `renewalsFailed`, `renewalAvgMs`, `cookieAgeSeconds`, `inFlight`. |
@@ -104,7 +105,7 @@ Il registro è configurazione del server (`server/network-gateway/sources.ts`): 
 | `hosts` | `batcave.biz` (il codice dell’estensione non usa `www.`) |
 | `rules` | `GET /`, `/page/N`; `GET`/`POST /comix/[page/N/]`; `GET /search/<testo>[/page/N/]`; `GET`/`POST /ComicList/y[from]=…/y[to]=…/[page/N/]`; `GET /<id>-<slug>.html`; `POST /engine/ajax/controller.php?mod=api&action=reader/getChapterData` |
 | `warmUpUrl`, `waitInSeconds` | `https://batcave.biz/`, `5` |
-| `headers` | `Referer`, `Origin`, `Accept`, `Accept-Language` e `sec-fetch-*` come l’estensione nativa (la ricerca del sito rifiuta richieste senza `sec-fetch-*`). |
+| `headers` | `Referer`, `Accept`, `Accept-Language` e `sec-fetch-*` come l’estensione nativa (la ricerca del sito rifiuta richieste senza `sec-fetch-*`); `Origin` solo con `POST`, come fa Chrome. |
 | `validPage` | `<title>` che contiene `BatCave.biz` |
 | `challengeMarkers`, `challengePaths` | Pagina proof-of-work DLE (`"POST", "/_v"`, `pow_nonce`), avviso JavaScript della protezione del sito, percorso `/_c` |
 
@@ -113,6 +114,34 @@ Il registro è configurazione del server (`server/network-gateway/sources.ts`): 
 1. Lato server, una voce in `SOURCE_REGISTRY` con host, regole ricavate dalle richieste reali dell’estensione, warm-up, marker positivo e marker delle pagine intermedie; poi l’ID in `GATEWAY_SOURCES`.
 2. Lato client, un’istanza `new SourceGateway("<id>", ["<host>"])` e tre punti: le chiamate `Application.scheduleRequest(...)` delle pagine diventano `gateway.schedule(...)`, l’interceptor della fonte lascia passare `gateway.isGatewayRequest(request)` senza modificarla, le impostazioni includono `NetworkGatewayControls`. Per i Comics generati la patch va negli script di sync (`scripts/finalize-comic-readers.mjs`), come per BatCave. I parser non cambiano.
 3. Fixture della pagina vera e di quella intermedia, test del registro e del client, voce nella matrice iPhone.
+
+## Perché curl
+
+Le pagine delle fonti escono con il **curl dell’immagine** (`node:24-trixie-slim`), non con il client HTTPS di Node. Cloudflare valuta l’impronta TLS del client: con gli stessi cookie e lo stesso User-Agent ottenuti da FlareSolverr, la risposta cambia secondo chi fa la richiesta.
+
+| Client | Esito con cookie e User-Agent di FlareSolverr |
+| --- | --- |
+| Node 24 (`https`, `http2`, anche con ALPN solo `http/1.1`) | 403 "Just a moment…" di Cloudflare |
+| curl 7.88 con OpenSSL 3.0 (Debian bookworm) | 403 Cloudflare |
+| curl 8.14 con OpenSSL 3.5 (Debian trixie) | 200, pagina vera, sia in HTTP/2 sia in HTTP/1.1 |
+| curl 8.x, HTTP/1.1 con gli header di navigazione (`sec-fetch-*`, `Origin`) | 403 Cloudflare; gli stessi header in HTTP/2 passano |
+
+Per questo il gateway usa sempre `--http2`. Se la connessione ripiega su HTTP/1.1 e la risposta è una verifica, ripete una volta la richiesta senza `sec-fetch-*` e `Origin`.
+
+Il trasporto (`curl-transport.ts`) conserva i controlli del trasporto Node:
+
+- risoluzione DNS e rifiuto degli indirizzi non pubblici in Node, prima di avviare curl;
+- `--resolve <host>:443:<ip verificato>`: curl si collega solo a quell’indirizzo, mentre SNI e verifica del certificato restano sul nome;
+- `--disable` come primo argomento (nessun `.curlrc`), `--no-netrc`, `--noproxy '*'`, ambiente vuoto, nessuna shell;
+- `--proto =https`, `--tlsv1.2`, `--compressed`, `--max-filesize` di 4 MiB, `--connect-timeout` e `--max-time` dal budget residuo, nessun `-L` (i redirect restano al ciclo della sessione);
+- URL, cookie, User-Agent, header e body passano su stdin (`--config -`), mai negli argomenti, che sono visibili in `/proc`;
+- nessun file: niente cookie jar di curl, il jar resta in memoria nel gateway;
+- limite di byte anche in lettura dello stdout; abort o timeout uccidono il processo;
+- codici di uscita: 6 e 7 → `UPSTREAM_UNAVAILABLE` (transitorio), 28 → `UPSTREAM_TIMEOUT`, 35/58/59/60 (TLS) → `UPSTREAM_UNAVAILABLE`, 63 → `UPSTREAM_TOO_LARGE`, altri → `UPSTREAM_UNAVAILABLE`.
+
+All’avvio, se `GATEWAY_SOURCES` non è vuoto, il gateway esegue `curl --version`, registra versione di curl e libreria TLS e rifiuta di partire se curl manca. Il catalogo Juin Jutsu continua a usare il client HTTPS di Node.
+
+L’esito dipende dall’impronta TLS di curl e OpenSSL: **ricostruisci l’immagine quando Debian aggiorna curl o OpenSSL** (`docker compose build --pull`) e ripeti lo smoke test. Se Cloudflare torna a rifiutare il client, `sourceTransport` in `/v1/status` aiuta a confrontare le versioni.
 
 ## Sessione e rinnovo
 
@@ -138,7 +167,8 @@ Il client BatCave aspetta il gateway fino a 45 secondi (il primo caricamento pu�
 | Rischio | Controllo |
 | --- | --- |
 | Proxy aperto | Host, metodi e percorsi solo dal registro. URL con credenziali, porte diverse da 443, IP letterali, `http:` o host fuori registro rispondono `400` senza contattare la fonte. Gli header del client passano solo da una whitelist. |
-| SSRF e DNS rebinding | Ogni richiesta verso una fonte risolve A e AAAA, rifiuta la risposta se un indirizzo è privato, speciale o riservato, si connette all’indirizzo verificato e valida il certificato per il nome della fonte (TLS 1.2+). I redirect sono validati con lo stesso registro. |
+| SSRF e DNS rebinding | Ogni richiesta verso una fonte risolve A e AAAA in Node, rifiuta la risposta se un indirizzo è privato, speciale o riservato, e curl si collega solo all’indirizzo verificato (`--resolve`) validando il certificato per il nome della fonte (TLS 1.2+). I redirect sono validati con lo stesso registro. |
+| Processo curl | Nessuna shell, ambiente vuoto, `--disable`, `--noproxy '*'`, solo `https`, nessun redirect seguito. Segreti solo su stdin. Header con a capo rifiutati prima di avviare curl. Processo terminato su abort, timeout o superamento del limite. |
 | FlareSolverr | Unica destinazione non pubblica consentita, da configurazione (`GATEWAY_FLARESOLVERR_URL`). Il client non può scegliere URL di warm-up, comandi o parametri: un envelope con campi estranei è `400`. FlareSolverr resta pubblicato solo su `127.0.0.1:8191` e raggiungibile dal gateway sulla rete Docker `tascabile-net`. |
 | Credenziali, cookie e log | Token Bearer di 256 bit con confronto a tempo costante. I cookie della fonte restano in memoria nel gateway. I log registrano evento, ID della fonte, status, durata ed esito: nessun URL completo, cookie o token. Caddy rimuove `Cookie` in ingresso e `Set-Cookie` in uscita. |
 | Risposte non valide | Limite di 4 MiB, solo tipi testuali, decodifica del charset. Verifiche, redirect non consentiti e corpi binari sono errori. |
@@ -214,7 +244,7 @@ docker compose exec gateway node -e "fetch('http://flaresolverr:8191/health').th
 | `GATEWAY_CATALOG_URL` | URL HTTPS autorizzato del catalogo Juin Jutsu con `{page}` come ultimo segmento. Vuoto di default. |
 | `GATEWAY_TIMEOUT_MS` | Budget del catalogo da 250 a 10000 ms. Default 3000. |
 | `GATEWAY_PUBLISHED_PORT` | Porta host sul loopback. Default 8787. Se la cambi, aggiorna anche l’upstream Caddy e i controlli. |
-| `GATEWAY_IMAGE`, `NODE_IMAGE` | Tag locale e immagine base. Per build riproducibili fissa `NODE_IMAGE=node:24-bookworm-slim@sha256:<digest>`. |
+| `GATEWAY_IMAGE`, `NODE_IMAGE` | Tag locale e immagine base. Default `node:24-trixie-slim`, necessario per il curl delle fonti. Per build riproducibili puoi fissare il digest, per esempio `NODE_IMAGE=node:24-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4`; il pin non è obbligatorio e va aggiornato quando Debian aggiorna curl o OpenSSL. |
 | `GATEWAY_HOST`, `GATEWAY_PORT` | Ascolto Node: in Compose `0.0.0.0:8787` dentro il container, in esecuzione diretta `127.0.0.1:8787`. |
 | `GATEWAY_TOKEN_FILE`, `GATEWAY_TOKEN` | File del token o valore per avvio diretto, mutuamente esclusivi. Compose monta `.env.gateway-token`. |
 
@@ -283,7 +313,7 @@ In **BatCave** (o **Juin Jutsu Team**) → **Avanzate – Network Gateway (opzio
 
 ### Aggiornamento, rollback e disattivazione
 
-Prima di aggiornare, salva `.env`, il file secret, Compose, il Dockerfile e il Caddyfile in una directory privata. Conserva l’immagine in uso con `docker image tag "$(docker compose images -q gateway)" tascabile-network-gateway:backup`. Per aggiornare, preserva configurazione e token, costruisci una nuova immagine e ripeti gli smoke test. Per tornare indietro, ripristina la configurazione, imposta `GATEWAY_IMAGE=tascabile-network-gateway:backup` e usa `docker compose up -d --no-build --force-recreate --wait`.
+Prima di aggiornare, salva `.env`, il file secret, Compose, il Dockerfile e il Caddyfile in una directory privata. Conserva l’immagine in uso con `docker image tag "$(docker compose images -q gateway)" tascabile-network-gateway:backup`. Per aggiornare, preserva configurazione e token, costruisci una nuova immagine (`docker compose up -d --build --wait`, con `docker compose build --pull` per prendere gli aggiornamenti Debian di curl e OpenSSL) e ripeti gli smoke test. Per tornare indietro, ripristina la configurazione, imposta `GATEWAY_IMAGE=tascabile-network-gateway:backup` e usa `docker compose up -d --no-build --force-recreate --wait`.
 
 Per disattivare solo BatCave sul server svuota `GATEWAY_SOURCES` o `GATEWAY_FLARESOLVERR_URL` e ricrea il container: Paperback torna al banner nativo. Per disattivare il servizio, torna in modalità nativa sul dispositivo, rimuovi il blocco gateway dal Caddyfile, valida e ricarica Caddy, chiudi le regole di firewall e di inoltro dedicate e usa `docker compose down` dalla cartella del gateway.
 

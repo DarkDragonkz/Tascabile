@@ -19,6 +19,8 @@ Nessun test automatico usa la rete reale. Il backend riceve richieste HTTP vere 
 | T2 rilevamento | idem | Cloudflare `403` ("Just a moment", `cf-ray`, `cf-mitigated`), pagina intermedia DLE (18 KB, `noscript` in russo, senza `<title>`), proof-of-work, redirect a `/_c`, pagina vera e JSON non segnalati. |
 | T3 rinnovo | idem | 10 richieste concorrenti a sessione fredda = 1 chiamata a FlareSolverr con i parametri del registro; sessione scaduta rinnovata una volta e ogni richiesta ripetuta una sola volta; falso successo del warm-up rifiutato; cooldown di 60 s con `Retry-After`; FlareSolverr in errore, URL finale estraneo, solver irraggiungibile; nessun solver → `HUMAN_VERIFICATION_REQUIRED`. |
 | T4 sicurezza | idem | Indirizzi privati e speciali della fonte rifiutati prima della connessione; redirect al massimo 3 e solo sulla stessa fonte in HTTPS; header fuori whitelist scartati; nessun `Set-Cookie`, cookie o header interno verso il client o nei log; limite di 4 MiB anche dopo gzip; tipi binari rifiutati; status del sito passati ai parser; envelope troppo grandi o non JSON. |
+| Trasporto curl | `tests/curl-transport.test.mjs` | Con un finto curl (`tests/helpers/fake-curl.mjs`, nessuna rete): `--disable` primo, `--resolve` con l’IP verificato (IPv6 tra parentesi), `--proto =https`, `--http2`, nessun `-L`; argv senza cookie, body o User-Agent; config su stdin con escape; status, header, `Set-Cookie` multipli, blocchi 1xx, redirect restituito; IP privati rifiutati senza avviare curl; header con a capo rifiutati; mappa dei codici di uscita; kill su abort e su limite di byte senza processi residui; `curl --version`. |
+| Header delle sessioni | `tests/network-gateway-sources.test.mjs` | `Origin` solo con `POST`; dopo un ripiego su HTTP/1.1 con verifica, una ripetizione senza header di navigazione e senza rinnovo; `sourceTransport` in `/v1/status`. |
 | T5 client BatCave | `tests/runtime.test.mjs` | Gateway spento, attivo senza connessione o configurato ma spento: nessuna richiesta al gateway, banner nativo. Gateway attivo: incapsulamento in `POST /v1/sources/batcave/fetch`, risposta ricostruita per Home, scheda e `reader/getChapterData`, UTF-8 anche senza `TextEncoder`. Fallback con `CloudflareError` per verifica, token rifiutato, solver fermo, 5xx, risposta non valida, HTML del proxy, trasporto irraggiungibile e timeout; pausa di 30 s; token mai inviato al sito; redirect con il token annullati; diagnosi dello stato. |
 | T6 riproducibilità | `npm run test:sync-repro` | Due `npm run sync:comics` con SHA-256 identici per `src/Batcave/`, `src/ReadComicsOnline/` e `src/utils/mmrcms/`. |
 
@@ -31,6 +33,8 @@ docker compose config --quiet
 caddy adapt --config Caddyfile.example --adapter caddyfile --validate
 caddy adapt --config Caddyfile.ddns.example --adapter caddyfile --validate
 ```
+
+La build dell’immagine (`docker compose build`) installa curl e ca-certificates da Debian trixie; nel container `docker compose exec gateway curl --version` deve riportare la stessa versione di `sourceTransport`.
 
 Il benchmark ripetibile del catalogo usa dati sintetici via TLS su loopback: `node server/network-gateway/benchmark.mjs` dalla radice con Node 24 e OpenSSL (`TASCABILE_BENCH_OPENSSL` se OpenSSL è fuori dal `PATH`).
 
@@ -46,7 +50,7 @@ sudo SMOKE_TOKEN_FILE=.env.gateway-token node smoke-batcave.mjs
 
 Misura e stampa, nell’ordine:
 
-1. stato della fonte sul gateway;
+1. stato della fonte sul gateway e `sourceTransport` (versione di curl e OpenSSL);
 2. Home: status, `<title>`, tempo (include il primo rinnovo se la sessione era vuota);
 3. una ricerca e il numero di serie trovate;
 4. la scheda della prima serie e il numero di capitoli;
