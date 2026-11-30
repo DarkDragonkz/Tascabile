@@ -1,48 +1,296 @@
 # Tascabile Network Gateway
 
-Il gateway è un servizio opzionale per il catalogo e la ricerca locale di **Juin Jutsu Team**. Usa un endpoint FoOlSlide compatibile configurato dall’operatore dopo aver ottenuto l’autorizzazione del gestore. La modalità nativa è il valore iniziale e il servizio parte con il catalogo disabilitato. Le 13 fonti attive sono incluse nel bundle.
+Il gateway è un servizio personale, opzionale e spento per impostazione predefinita. Non esiste un indirizzo predefinito: finché nelle impostazioni di una fonte non sono salvati un’origine HTTPS e un token, la fonte non invia nessuna richiesta al gateway e si comporta come prima, banner di verifica compreso.
+
+Il gateway offre due funzioni indipendenti.
+
+| Funzione | Fonte | Abilitazione sul server |
+| --- | --- | --- |
+| **Catalogo autorizzato** `GET /v1/juinjutsu/catalog` | Juin Jutsu Team (catalogo e ricerca locale) | `GATEWAY_CATALOG_URL` verso un endpoint FoOlSlide autorizzato. Il progetto oggi non ne dispone. |
+| **Sessione della fonte** `POST /v1/sources/{id}/fetch` | BatCave (prima fonte del registro) | `GATEWAY_SOURCES=batcave` e, per rinnovare i cookie, `GATEWAY_FLARESOLVERR_URL`. |
+
+Con la sessione della fonte il gateway scarica le pagine HTML e JSON della fonte con richieste HTTPS normali e un cookie jar in memoria. Quando la fonte risponde con una verifica (Cloudflare o la protezione anti-bot del sito), il gateway apre la pagina della fonte con [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr), conserva i cookie e lo User-Agent ottenuti e ripete una sola volta la richiesta. FlareSolverr serve solo a ottenere e rinnovare i cookie: le pagine passano poi da un client HTTP normale con lo stesso User-Agent e dallo stesso IP. Se qualcosa fallisce, Paperback ripete la stessa richiesta per la via nativa e mostra il banner come senza gateway.
 
 ```mermaid
 flowchart LR
-    A[Paperback 0.9] --> J[Juin Jutsu Team]
-    J -->|Modalità nativa o errore gateway| N[Rete nativa Paperback]
-    J -->|Solo catalogo e ricerca locale| C[Client gateway]
-    C -->|HTTPS e token Bearer| P[Caddy o ingresso VPN HTTPS]
+    A[Paperback 0.9] --> B[BatCave]
+    B -->|Gateway spento, errore o pausa| N[Rete nativa Paperback e banner]
+    B -->|Pagine e API di batcave.biz| C[Client gateway]
+    B -->|Immagini| N
+    C -->|HTTPS e token Bearer| P[Caddy]
     P -->|Loopback host| G[Network Gateway]
-    G -->|HTTPS, host fisso e IP verificato| U[Catalogo FoOlSlide autorizzato]
-    J -->|Home aggiornamenti, scheda, capitoli, immagini| N
+    G -->|HTTPS, IP pubblico verificato, cookie jar| S[batcave.biz]
+    G -.->|Solo rinnovo dei cookie, rete Docker privata| F[FlareSolverr]
+    F -.-> S
+    A --> J[Juin Jutsu Team]
+    J -->|Solo catalogo e ricerca| C
+    G -->|HTTPS, host fisso| U[Catalogo FoOlSlide autorizzato]
 ```
 
-Il backend usa TypeScript e i moduli HTTP, TLS, DNS e crypto di Node 24. L’esecuzione nativa dei file `.ts` con sintassi erasable evita una fase di build per il container. Python avrebbe consentito lo stesso disegno, con un secondo ambiente di sviluppo e un secondo percorso per tipizzazione e test. Node riusa la toolchain della repository e permette di eseguire insieme i test del servizio e le regressioni del runtime Paperback.
+Il backend usa TypeScript e i moduli HTTP, TLS, DNS, zlib e crypto di Node 24, senza dipendenze. I file principali sono in `server/network-gateway/`.
 
-Il client usa solo API Paperback. Condivide un caricamento del catalogo tra Home e ricerca e conserva le pagine validate come un unico catalogo per cinque minuti. In caso di errore riparte dalla prima pagina nativa. La diagnostica distingue servizio irraggiungibile, errore di autenticazione, limiti, verifica richiesta, accesso negato e risposte non valide. Una pausa di 30 secondi evita tentativi ripetuti lato app. Una richiesta al gateway può aggiungere al massimo 5 secondi di attesa, con un budget complessivo di 10 secondi per il catalogo. L’API Paperback non espone cancellazione per la singola richiesta. Il client avvia al massimo una richiesta di gateway alla volta anche dopo la scadenza del proprio timer.
+| File | Contenuto |
+| --- | --- |
+| `server.ts` | Rotte, autenticazione, rate limit, lettura dell’envelope, metriche e log. |
+| `sources.ts` | Registro delle fonti e validazione delle richieste del client. |
+| `session.ts` | Cookie jar, User-Agent, rinnovo single-flight, cooldown, redirect, limiti di concorrenza. |
+| `challenge.ts` | Riconoscimento di verifiche Cloudflare e pagine intermedie del sito, validazione della pagina di warm-up. |
+| `solver.ts` | Client FlareSolverr (`request.get`). |
+| `upstream.ts`, `https-provider.ts` | Trasporto HTTPS verso IP pubblici verificati, con pinning dell’indirizzo e certificato validato. |
+| `catalog.ts` | Validazione del catalogo FoOlSlide di Juin Jutsu. |
 
-Il server ha quattro slot upstream e coalesca le richieste per pagina. Memorizza fino a 20 pagine per 30 secondi. Un guasto transitorio idoneo può produrre un solo retry dopo 120 ms nel budget totale. Verifiche, rifiuti e redirect chiudono il tentativo corrente con un errore esplicito. Il provider usa HTTPS diretto e valida status, header, dimensione, codifica, struttura JSON e campi FoOlSlide prima di restituire o conservare il risultato. FlareSolverr resta indipendente dal servizio.
+Lato Paperback, `src/common/networkGateway.ts` contiene la connessione condivisa (`GatewayConnection`), il catalogo di Juin Jutsu (`NetworkGateway`) e il trasporto delle fonti (`SourceGateway`). `src/common/networkGatewayForm.ts` contiene la sezione **Avanzate – Network Gateway (opzionale)** delle impostazioni.
 
 ## Contratto HTTP
 
 | Operazione | Autenticazione | Risposta `200` |
 | --- | --- | --- |
-| `GET /healthz`, `HEAD /healthz` | Pubblica | `GET` restituisce `{"ok":true}`. `HEAD` restituisce solo gli header. |
-| `GET /v1/status` | Bearer | `{"ok":true,"catalogEnabled":true}` oppure `catalogEnabled:false`. Descrive il servizio e la configurazione. |
-| `GET /v1/juinjutsu/catalog?page=1` | Bearer | `{"comics":[...]}`. Le pagine vanno da `1` a `20`, con al massimo 30 record e una pagina `{"comics":[]}` per terminare. |
-| `GET /v1/metrics` | Bearer | Oggetto JSON con `requests`, `failures`, `attempts`, `cacheHits`, `coalesced` e `inFlight`. Nell’esempio Caddy è accessibile dall’host. |
+| `GET /healthz`, `HEAD /healthz` | Pubblica | `GET` restituisce `{"ok":true}`. |
+| `GET /v1/status` | Bearer | `{"ok":true,"catalogEnabled":false,"sources":[{"id":"batcave","enabled":true,"solverConfigured":true}]}`. `sources` elenca tutte le fonti del registro: `enabled` vale `true` se la fonte è in `GATEWAY_SOURCES`. |
+| `GET /v1/juinjutsu/catalog?page=1` | Bearer | `{"comics":[...]}`, pagine da `1` a `20`, al massimo 30 record. |
+| `POST /v1/sources/{id}/fetch` | Bearer | Vedi sotto. |
+| `GET /v1/metrics` | Bearer | Contatori del catalogo (`requests`, `failures`, `attempts`, `cacheHits`, `coalesced`, `inFlight`) e `sources.{id}` con `requests`, `challenges`, `renewalsOk`, `renewalsFailed`, `renewalAvgMs`, `cookieAgeSeconds`, `inFlight`. |
 
-I record catalogo includono `id` intero positivo, `name`, `stub` e campi facoltativi `author`, `artist`, `description`, `adult`, `created`, `thumb_url`, `fullsized_thumb_url`. Gli stub devono corrispondere agli ID del reader nativo. Le copertine accettate usano il dominio e il percorso del reader Juin Jutsu. I pannelli rimangono a carico della rete nativa di Paperback.
+### `POST /v1/sources/{id}/fetch`
 
-| Status | Valori possibili di `error` nell’oggetto JSON |
+Richiesta con `Content-Type: application/json` e `Content-Length` (massimo 64 KiB, niente `chunked` né `Expect`):
+
+```json
+{
+  "method": "GET",
+  "url": "https://batcave.biz/search/batman",
+  "headers": { "accept": "text/html" },
+  "body": null
+}
+```
+
+- `method`: `GET` o `POST`, ammesso solo se il registro lo consente per quel percorso.
+- `url`: HTTPS, porta 443, senza credenziali né IP letterali, host e percorso del registro. Il frammento viene scartato.
+- `headers`: sono inoltrati solo `Content-Type`, `Accept`, `X-Requested-With` e `Referer` (solo se punta alla stessa fonte). Gli altri vengono scartati. Cookie, User-Agent e header `sec-fetch-*` li imposta il gateway.
+- `body`: stringa fino a 16 KiB solo per `POST`, altrimenti `null`.
+
+Risposta:
+
+```json
+{
+  "status": 200,
+  "url": "https://batcave.biz/search/batman",
+  "headers": { "content-type": "text/html; charset=utf-8" },
+  "body": "<!DOCTYPE html>…"
+}
+```
+
+`status` è lo status della fonte dopo gli eventuali redirect: un `404` del sito arriva al parser come `404`, non come errore del gateway. `url` è l’indirizzo finale. Il corpo è testo UTF-8 fino a 4 MiB (HTML, JSON, XML, JavaScript). Le immagini e gli altri contenuti binari restano sulla rete nativa. Il client non riceve mai cookie, `Set-Cookie` o altri header della fonte.
+
+| Status | Valori di `error` |
 | --- | --- |
-| `400`, `401`, `404` | `INVALID_REQUEST`, `UNAUTHORIZED`, `NOT_FOUND` |
-| `403` | `ACCESS_DENIED`, `HUMAN_VERIFICATION_REQUIRED` |
+| `400` | `INVALID_REQUEST`: envelope non valido, host, metodo o percorso fuori dal registro. |
+| `401` | `UNAUTHORIZED` |
+| `403` | `HUMAN_VERIFICATION_REQUIRED` (verifica ancora presente dopo il rinnovo, warm-up non valido o FlareSolverr non configurato), `ACCESS_DENIED` (la fonte risolve verso indirizzi non pubblici). |
+| `404` | `NOT_FOUND`, `UNKNOWN_SOURCE` (fonte assente dal registro o non abilitata). |
+| `413` | `UPSTREAM_TOO_LARGE` |
 | `429` | `RATE_LIMITED` |
 | `500` | `INTERNAL_ERROR` |
 | `502` | `UPSTREAM_INVALID`, `UPSTREAM_REDIRECT`, `UPSTREAM_UNAVAILABLE` |
-| `503` | `BUSY`, `CATALOG_DISABLED`, `UPSTREAM_RATE_LIMITED` |
+| `503` | `BUSY`, `CATALOG_DISABLED`, `UPSTREAM_RATE_LIMITED`, `SOLVER_UNAVAILABLE`, `SOLVER_COOLDOWN` (con `Retry-After`) |
 | `504` | `UPSTREAM_TIMEOUT` |
 
-Il gateway invia `Cache-Control: no-store` al client e mantiene la propria cache in memoria. Origine e token vengono salvati insieme con l’API di stato sicuro di Paperback. Ogni installazione della fonte gestisce la propria configurazione. I test Node verificano l’uso dell’API e il salvataggio del modulo. La persistenza e il comportamento del redirect su iPhone richiedono prova nel client iOS.
+## Registro delle fonti
 
-- [Installazione Ubuntu, impostazioni Paperback e rollback](NETWORK_GATEWAY_SETUP.md)
-- [Threat model e controlli](NETWORK_GATEWAY_SECURITY.md)
-- [Test, benchmark e checklist iPhone](NETWORK_GATEWAY_TESTING.md)
-- [Compatibilità delle fonti e audit](NETWORK_GATEWAY_AUDIT.md)
+Il registro è configurazione del server (`server/network-gateway/sources.ts`): il client indica soltanto l’ID della fonte e l’URL, mai host, destinazione del warm-up o parametri del solver. Ogni voce definisce:
+
+| Campo | BatCave |
+| --- | --- |
+| `hosts` | `batcave.biz` (il codice dell’estensione non usa `www.`) |
+| `rules` | `GET /`, `/page/N`; `GET`/`POST /comix/[page/N/]`; `GET /search/<testo>[/page/N/]`; `GET`/`POST /ComicList/y[from]=…/y[to]=…/[page/N/]`; `GET /<id>-<slug>.html`; `POST /engine/ajax/controller.php?mod=api&action=reader/getChapterData` |
+| `warmUpUrl`, `waitInSeconds` | `https://batcave.biz/`, `5` |
+| `headers` | `Referer`, `Origin`, `Accept`, `Accept-Language` e `sec-fetch-*` come l’estensione nativa (la ricerca del sito rifiuta richieste senza `sec-fetch-*`). |
+| `validPage` | `<title>` che contiene `BatCave.biz` |
+| `challengeMarkers`, `challengePaths` | Pagina proof-of-work DLE (`"POST", "/_v"`, `pow_nonce`), avviso JavaScript della protezione del sito, percorso `/_c` |
+
+**Aggiungere una fonte** (Read Comics Online, Niadd, Hasta Team…):
+
+1. Lato server, una voce in `SOURCE_REGISTRY` con host, regole ricavate dalle richieste reali dell’estensione, warm-up, marker positivo e marker delle pagine intermedie; poi l’ID in `GATEWAY_SOURCES`.
+2. Lato client, un’istanza `new SourceGateway("<id>", ["<host>"])` e tre punti: le chiamate `Application.scheduleRequest(...)` delle pagine diventano `gateway.schedule(...)`, l’interceptor della fonte lascia passare `gateway.isGatewayRequest(request)` senza modificarla, le impostazioni includono `NetworkGatewayControls`. Per i Comics generati la patch va negli script di sync (`scripts/finalize-comic-readers.mjs`), come per BatCave. I parser non cambiano.
+3. Fixture della pagina vera e di quella intermedia, test del registro e del client, voce nella matrice iPhone.
+
+## Sessione e rinnovo
+
+1. Al primo uso, o dopo un riavvio, la sessione è vuota: il gateway chiede subito a FlareSolverr `{"cmd":"request.get","url":<warm-up>,"maxTimeout":60000,"waitInSeconds":5}`.
+2. La risposta di FlareSolverr è accettata solo se l’URL finale è della fonte, lo status è `200`, il marker positivo è presente e la pagina non è una verifica. Senza attesa FlareSolverr può riportare `ok` e `200` su una pagina intermedia del sito senza `<title>`: è un falso successo e viene rifiutato. Il gateway non usa le sessioni di FlareSolverr.
+3. Il gateway conserva solo i cookie dei domini della fonte e lo User-Agent di FlareSolverr, e li usa per tutte le richieste successive. Aggiorna il jar con i `Set-Cookie` della fonte. Niente su disco: un riavvio comporta un nuovo rinnovo.
+4. Una richiesta che incontra una verifica (403/429/503 di Cloudflare con `cf-ray` o pagina "Just a moment", header `cf-mitigated: challenge`, pagina intermedia piccola senza titolo con solo un avviso JavaScript, marker configurati, redirect verso un percorso di verifica) avvia un rinnovo e viene ripetuta **una sola volta**. Se il jar è già stato rinnovato da un’altra richiesta nel frattempo, la richiesta viene solo ripetuta con i cookie nuovi.
+5. Un solo rinnovo alla volta per fonte (le richieste concorrenti lo condividono) e uno solo alla volta su tutto il gateway. Dopo un rinnovo fallito, per 60 secondi la fonte risponde `SOLVER_COOLDOWN` invece di richiamare FlareSolverr.
+
+| Limite | Valore |
+| --- | --- |
+| Corpo della fonte | 4 MiB dopo la decompressione (gzip, deflate, br) |
+| Timeout di una richiesta normale | `GATEWAY_FETCH_TIMEOUT_MS`, default 10 s, redirect compresi |
+| Timeout del rinnovo | 75 s, attesa del turno compresa |
+| Redirect | Al massimo 3, solo verso host della stessa fonte in HTTPS; `303` e `301`/`302` dopo `POST` diventano `GET` |
+| Concorrenza | 4 richieste per fonte con coda di 32, 1 rinnovo globale con coda di 16 |
+| Rate limit | Quello esistente sul token: raffica di 24, 120 richieste al minuto |
+
+Il client BatCave aspetta il gateway fino a 45 secondi (il primo caricamento può includere un rinnovo), poi ripete la richiesta nativamente. Dopo qualunque errore del gateway (token rifiutato, verifica, solver fermo, timeout, 5xx, risposta non valida) le richieste vanno per la via nativa per 30 secondi.
+
+## Sicurezza
+
+| Rischio | Controllo |
+| --- | --- |
+| Proxy aperto | Host, metodi e percorsi solo dal registro. URL con credenziali, porte diverse da 443, IP letterali, `http:` o host fuori registro rispondono `400` senza contattare la fonte. Gli header del client passano solo da una whitelist. |
+| SSRF e DNS rebinding | Ogni richiesta verso una fonte risolve A e AAAA, rifiuta la risposta se un indirizzo è privato, speciale o riservato, si connette all’indirizzo verificato e valida il certificato per il nome della fonte (TLS 1.2+). I redirect sono validati con lo stesso registro. |
+| FlareSolverr | Unica destinazione non pubblica consentita, da configurazione (`GATEWAY_FLARESOLVERR_URL`). Il client non può scegliere URL di warm-up, comandi o parametri: un envelope con campi estranei è `400`. FlareSolverr resta pubblicato solo su `127.0.0.1:8191` e raggiungibile dal gateway sulla rete Docker `tascabile-net`. |
+| Credenziali, cookie e log | Token Bearer di 256 bit con confronto a tempo costante. I cookie della fonte restano in memoria nel gateway. I log registrano evento, ID della fonte, status, durata ed esito: nessun URL completo, cookie o token. Caddy rimuove `Cookie` in ingresso e `Set-Cookie` in uscita. |
+| Risposte non valide | Limite di 4 MiB, solo tipi testuali, decodifica del charset. Verifiche, redirect non consentiti e corpi binari sono errori. |
+| Consumo di risorse | Limiti di concorrenza e code finite, un solo Chromium alla volta, cooldown dopo un rinnovo fallito, limiti di Compose (256 MB, 1 CPU, `read_only`, `cap_drop: ALL`, `no-new-privileges`). |
+| Gateway spento | Senza origine e token salvati, o con il toggle spento, la fonte non contatta il gateway. |
+
+## Installazione
+
+Usa Docker Engine rootful **28 o successivo**, Compose con `up --wait`, OpenSSL e Caddy. Con Docker Engine precedente a 28, host sullo stesso segmento L2 potevano raggiungere porte pubblicate su localhost. Verifica i binding dopo l’avvio. [Pubblicazione delle porte Docker](https://docs.docker.com/engine/network/port-publishing/)
+
+Da una copia del repository sul server, prepara la cartella e il token.
+
+```bash
+docker version --format '{{.Server.Version}}'
+docker compose version
+ss -lnt '( sport = :8787 )'
+
+install -d -m 0700 "$HOME/tascabile-network-gateway"
+cp server/network-gateway/{*.ts,smoke-batcave.mjs,Dockerfile,compose.yaml,.dockerignore,.env.example,Caddyfile.example,Caddyfile.ddns.example} \
+  "$HOME/tascabile-network-gateway/"
+cd "$HOME/tascabile-network-gateway"
+test -e .env || install -m 0600 .env.example .env
+
+if ! sudo test -e .env.gateway-token; then
+  (
+    set -o pipefail
+    openssl rand -hex 32 | sudo sh -c 'umask 077; cat > .env.gateway-token.new' &&
+      sudo chown root:1000 .env.gateway-token.new &&
+      sudo chmod 0440 .env.gateway-token.new &&
+      sudo mv -T .env.gateway-token.new .env.gateway-token
+  )
+fi
+```
+
+`root:1000` consente all’utente `node` dell’immagine di leggere il secret nella configurazione rootful. Con rootless o user namespace remapping verifica la mappatura di UID e GID. [Secret Compose](https://docs.docker.com/compose/how-tos/use-secrets/)
+
+### Rete condivisa con FlareSolverr
+
+Il gateway raggiunge FlareSolverr per nome sulla rete esterna `tascabile-net`. Creala una volta:
+
+```bash
+docker network create tascabile-net
+```
+
+Nel `compose.yaml` del FlareSolverr già installato aggiungi soltanto la rete, senza altre modifiche. La porta resta pubblicata solo sul loopback (`127.0.0.1:8191:8191`) e il nome del servizio deve essere `flaresolverr`, oppure adatta l’URL.
+
+```yaml
+services:
+  flaresolverr:
+    # ... configurazione esistente invariata ...
+    networks:
+      - default
+      - tascabile-net
+
+networks:
+  tascabile-net:
+    external: true
+```
+
+Poi `docker compose up -d` nella cartella di FlareSolverr e, per verificare il collegamento dal container del gateway dopo il suo avvio:
+
+```bash
+docker compose exec gateway node -e "fetch('http://flaresolverr:8191/health').then(r => console.log(r.status))"
+```
+
+### Variabili
+
+| Variabile | Impostazione |
+| --- | --- |
+| `GATEWAY_SOURCES` | Fonti del registro servite da `/v1/sources`, separate da virgola: `batcave`. Vuoto di default. |
+| `GATEWAY_FLARESOLVERR_URL` | `http://flaresolverr:8191/v1`. Vuoto di default: senza solver una verifica risponde `HUMAN_VERIFICATION_REQUIRED` e Paperback mostra il banner. |
+| `GATEWAY_FETCH_TIMEOUT_MS` | Budget di una richiesta normale verso la fonte, da 1000 a 30000 ms. Default 10000. |
+| `GATEWAY_CATALOG_URL` | URL HTTPS autorizzato del catalogo Juin Jutsu con `{page}` come ultimo segmento. Vuoto di default. |
+| `GATEWAY_TIMEOUT_MS` | Budget del catalogo da 250 a 10000 ms. Default 3000. |
+| `GATEWAY_PUBLISHED_PORT` | Porta host sul loopback. Default 8787. Se la cambi, aggiorna anche l’upstream Caddy e i controlli. |
+| `GATEWAY_IMAGE`, `NODE_IMAGE` | Tag locale e immagine base. Per build riproducibili fissa `NODE_IMAGE=node:24-bookworm-slim@sha256:<digest>`. |
+| `GATEWAY_HOST`, `GATEWAY_PORT` | Ascolto Node: in Compose `0.0.0.0:8787` dentro il container, in esecuzione diretta `127.0.0.1:8787`. |
+| `GATEWAY_TOKEN_FILE`, `GATEWAY_TOKEN` | File del token o valore per avvio diretto, mutuamente esclusivi. Compose monta `.env.gateway-token`. |
+
+```bash
+docker compose config --quiet
+docker compose up -d --build --wait
+docker ps --filter "id=$(docker compose ps -q gateway)" --format '{{.Names}} {{.Ports}}'
+curl --fail --silent --show-error http://127.0.0.1:8787/healthz
+docker compose logs --tail 100 gateway
+```
+
+La porta pubblicata deve apparire come `127.0.0.1:8787->8787/tcp`. Se compare `0.0.0.0` o `[::]` come binding host, correggi il mapping prima di configurare l’ingresso. Le porte pubblicate da Docker possono seguire regole diverse da quelle di `ufw`. [Docker e firewall](https://docs.docker.com/engine/network/packet-filtering-firewalls/)
+
+### Caddy
+
+- Su **HTTPS 443** con un nome dedicato, usa [Caddyfile.example](../server/network-gateway/Caddyfile.example).
+- Con **un solo hostname DDNS e una porta dedicata**, usa [Caddyfile.ddns.example](../server/network-gateway/Caddyfile.ddns.example) e sostituisci `example.ddns.net:8445`. In Paperback inserisci `https://example.ddns.net:8445` con il tuo nome. Per l’accesso da Internet consenti la porta nel firewall dell’host (`sudo ufw allow 8445/tcp` con ufw) e inoltrala sul router verso l’host di Caddy. I meccanismi ACME hanno i propri prerequisiti di validazione del nome: il solo inoltro di `8445` non li soddisfa. [Indirizzi Caddyfile](https://caddyserver.com/docs/caddyfile/concepts#addresses), [HTTPS automatico](https://caddyserver.com/docs/automatic-https)
+
+Entrambi gli esempi ammettono solo `/healthz`, `/v1/status`, `/v1/juinjutsu/catalog` e `/v1/sources/*`, non hanno la direttiva `log` (access log spento), rimuovono `Cookie` verso il gateway e `Set-Cookie` verso il client, e aspettano fino a 120 s la risposta perché un rinnovo può durare 75 s. `/v1/metrics` resta consultabile solo dall’host.
+
+Caddy deve raggiungere il loopback dell’host: installalo sull’host oppure in un container con `network_mode: host`. Su una rete bridge `127.0.0.1` sarebbe il loopback del container. Un esempio di servizio Caddy in container:
+
+```yaml
+services:
+  caddy:
+    image: caddy:2
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:
+```
+
+Prima di modificare il Caddyfile effettivo, salvane una copia. Integra solo il blocco di esempio e valida:
+
+```bash
+# Caddy sull’host come servizio systemd
+sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+sudo systemctl reload caddy
+
+# Caddy in un container con rete host
+caddy_container=nome-container-caddy
+docker exec "$caddy_container" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+docker exec "$caddy_container" caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+```
+
+Verifica l’URL HTTPS dal Wi-Fi di casa e da rete mobile. Se il router non supporta il NAT loopback, il nome pubblico può risultare irraggiungibile dalla LAN; un DNS locale che risolve lo stesso nome verso Caddy consente l’accesso con lo stesso certificato.
+
+```bash
+gateway_origin=https://example.ddns.net:8445
+curl --fail --silent --show-error "$gateway_origin/healthz"
+{ printf 'Authorization: Bearer '; sudo cat .env.gateway-token; } |
+  curl --fail --silent --show-error --header @- "$gateway_origin/v1/status"
+```
+
+Per la prova reale di BatCave usa lo [script di smoke test](NETWORK_GATEWAY_TESTING.md#integrazione-reale-batcave) sul server.
+
+### Paperback
+
+In **BatCave** (o **Juin Jutsu Team**) → **Avanzate – Network Gateway (opzionale)** → **Configura connessione**, inserisci l’origine HTTPS con eventuale porta e il token esadecimale. Salva, usa **Verifica connessione** e attiva il toggle. Per BatCave lo stato atteso è *Gateway raggiungibile, fonte abilitata*; *senza servizio di verifica* indica `GATEWAY_FLARESOLVERR_URL` vuoto. Le impostazioni sono separate per fonte. **Ripristina impostazioni di rete** cancella origine e token e torna alla modalità nativa.
+
+### Aggiornamento, rollback e disattivazione
+
+Prima di aggiornare, salva `.env`, il file secret, Compose, il Dockerfile e il Caddyfile in una directory privata. Conserva l’immagine in uso con `docker image tag "$(docker compose images -q gateway)" tascabile-network-gateway:backup`. Per aggiornare, preserva configurazione e token, costruisci una nuova immagine e ripeti gli smoke test. Per tornare indietro, ripristina la configurazione, imposta `GATEWAY_IMAGE=tascabile-network-gateway:backup` e usa `docker compose up -d --no-build --force-recreate --wait`.
+
+Per disattivare solo BatCave sul server svuota `GATEWAY_SOURCES` o `GATEWAY_FLARESOLVERR_URL` e ricrea il container: Paperback torna al banner nativo. Per disattivare il servizio, torna in modalità nativa sul dispositivo, rimuovi il blocco gateway dal Caddyfile, valida e ricarica Caddy, chiudi le regole di firewall e di inoltro dedicate e usa `docker compose down` dalla cartella del gateway.
+
+## Test e cronologia
+
+La [guida di verifica](NETWORK_GATEWAY_TESTING.md) include i test automatici, lo script di integrazione reale e la matrice iPhone.
+
+- **BatCave 1.4.12.10** carica pagine e API di `batcave.biz` tramite `/v1/sources/batcave/fetch` quando il gateway è configurato, con ritorno automatico al percorso nativo e al banner.
+- **Juin Jutsu 1.1.1** mostra il gateway tra le impostazioni avanzate e chiarisce il supporto delle porte HTTPS dedicate nel messaggio di validazione.
+- **Juin Jutsu 1.1.0** ha introdotto il gateway opzionale per catalogo e ricerca locale.

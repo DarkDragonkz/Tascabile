@@ -4,13 +4,23 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { type GatewayConfig, MAX_PAGE, TOKEN_PATTERN } from "./config.ts";
 import { GatewayError } from "./errors.ts";
 import { createHttpsProvider, type ProviderOptions } from "./https-provider.ts";
+import { Semaphore, SourceSession } from "./session.ts";
+import { createFlareSolverr, type Solver } from "./solver.ts";
+import { parseSourceRequest, SOURCE_REGISTRY } from "./sources.ts";
 
 const CATALOG_PATH = "/v1/juinjutsu/catalog";
 const CACHE_MS = 30_000;
 const MAX_CONCURRENT = 4;
+const SOURCE_FETCH = /^\/v1\/sources\/([a-z\d-]{1,32})\/fetch$/u;
+const MAX_ENVELOPE_BYTES = 64 * 1024;
 
 interface GatewayOptions extends Pick<ProviderOptions, "request" | "resolve" | "signal"> {
-  logger?: (event: { event: string; status: number; elapsedMs: number; result: string }) => void;
+  logger?: (event: Record<string, string | number>) => void;
+  /** Replaces the FlareSolverr client built from the configuration (tests). */
+  solver?: Solver;
+  now?: () => number;
+  renewTimeoutMs?: number;
+  cooldownMs?: number;
 }
 
 function digest(token: string): Buffer {
@@ -49,15 +59,39 @@ function send(response: ServerResponse, status: number, body: string): void {
 }
 
 function validateRequest(request: IncomingMessage): void {
+  const fetchRoute = request.method === "POST" && SOURCE_FETCH.test(request.url ?? "");
+  const length = request.headers["content-length"];
   if (
-    (request.method !== "GET" && request.method !== "HEAD") ||
+    (request.method !== "GET" && request.method !== "HEAD" && !fetchRoute) ||
     !request.url?.startsWith("/") ||
     request.url.length > 128 ||
     request.headers["transfer-encoding"] !== undefined ||
-    (request.headers["content-length"] !== undefined &&
-      request.headers["content-length"] !== "0") ||
-    request.headers.expect !== undefined
+    request.headers.expect !== undefined ||
+    (fetchRoute
+      ? length === undefined ||
+        !/^\d{1,6}$/u.test(length) ||
+        Number(length) > MAX_ENVELOPE_BYTES ||
+        request.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase() !==
+          "application/json"
+      : length !== undefined && length !== "0")
   ) {
+    throw new GatewayError("INVALID_REQUEST");
+  }
+}
+
+async function readEnvelope(request: IncomingMessage): Promise<unknown> {
+  const expected = Number(request.headers["content-length"]);
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of request as AsyncIterable<Buffer>) {
+    total += chunk.length;
+    if (total > expected) throw new GatewayError("INVALID_REQUEST");
+    chunks.push(chunk);
+  }
+  if (total !== expected) throw new GatewayError("INVALID_REQUEST");
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+  } catch {
     throw new GatewayError("INVALID_REQUEST");
   }
 }
@@ -84,6 +118,34 @@ export function createGateway(config: GatewayConfig, options: GatewayOptions = {
         metrics.attempts++;
       },
     });
+
+  const solver = options.solver ?? (config.solver && createFlareSolverr(config.solver));
+  const renewalGate = new Semaphore(1, 16);
+  const sessions = new Map(
+    config.sources.map((id) => [
+      id,
+      new SourceSession(SOURCE_REGISTRY[id]!, {
+        solver: solver || undefined,
+        renewalGate,
+        fetchTimeoutMs: config.fetchTimeoutMs,
+        renewTimeoutMs: options.renewTimeoutMs,
+        cooldownMs: options.cooldownMs,
+        now: options.now,
+        signal: options.signal,
+        logger: options.logger,
+        resolve: options.resolve,
+        request: options.request,
+      }),
+    ]),
+  );
+
+  function sourceStatus() {
+    return Object.keys(SOURCE_REGISTRY).map((id) => ({
+      id,
+      enabled: sessions.has(id),
+      solverConfigured: !!solver,
+    }));
+  }
 
   async function fetchCatalog(page: number): Promise<string> {
     if (!provider) throw new GatewayError("CATALOG_DISABLED");
@@ -117,21 +179,50 @@ export function createGateway(config: GatewayConfig, options: GatewayOptions = {
     let result = "OK";
     let status = 200;
     let logCatalog = false;
+    let logSource: string | undefined;
     try {
       validateRequest(request);
       const url = request.url ?? "";
-      if (url === "/healthz") return send(response, 200, '{"ok":true}');
-      if (request.method !== "GET") throw new GatewayError("INVALID_REQUEST");
+      if (url === "/healthz" && request.method !== "POST") {
+        return send(response, 200, '{"ok":true}');
+      }
+      const sourceId = request.method === "POST" ? SOURCE_FETCH.exec(url)?.[1] : undefined;
+      const envelope = sourceId === undefined ? undefined : await readEnvelope(request);
+      if (request.method !== "GET" && sourceId === undefined) {
+        throw new GatewayError("INVALID_REQUEST");
+      }
       if (!authorized(request, expected)) {
         throw new GatewayError(allowUnauthorized() ? "UNAUTHORIZED" : "RATE_LIMITED");
       }
       if (!allowAuthenticated()) throw new GatewayError("RATE_LIMITED");
       if (options.signal?.aborted) throw new GatewayError("BUSY");
+      if (sourceId !== undefined) {
+        const session = sessions.get(sourceId);
+        if (!session) throw new GatewayError("UNKNOWN_SOURCE");
+        logSource = sourceId;
+        const reply = await session.fetch(parseSourceRequest(session.source, envelope));
+        if (!response.destroyed) send(response, 200, JSON.stringify(reply));
+        return;
+      }
       if (url === "/v1/status") {
-        return send(response, 200, JSON.stringify({ ok: true, catalogEnabled: !!provider }));
+        return send(
+          response,
+          200,
+          JSON.stringify({ ok: true, catalogEnabled: !!provider, sources: sourceStatus() }),
+        );
       }
       if (url === "/v1/metrics") {
-        return send(response, 200, JSON.stringify({ ...metrics, inFlight: pending.size }));
+        return send(
+          response,
+          200,
+          JSON.stringify({
+            ...metrics,
+            inFlight: pending.size,
+            sources: Object.fromEntries(
+              [...sessions].map(([id, session]) => [id, session.metrics()]),
+            ),
+          }),
+        );
       }
       const page = catalogPage(url);
       logCatalog = true;
@@ -143,13 +234,24 @@ export function createGateway(config: GatewayConfig, options: GatewayOptions = {
       result = failure.code;
       status = failure.status;
       if (response.destroyed) return;
-      if (failure.code === "INVALID_REQUEST") response.setHeader("connection", "close");
+      if (failure.code === "INVALID_REQUEST" || (request.method === "POST" && !request.complete)) {
+        response.setHeader("connection", "close");
+      }
       if (failure.code === "UNAUTHORIZED") response.setHeader("www-authenticate", "Bearer");
       if (failure.retryAfter !== undefined) response.setHeader("retry-after", failure.retryAfter);
       else if (failure.code === "RATE_LIMITED" || failure.code === "BUSY")
         response.setHeader("retry-after", "1");
       send(response, failure.status, JSON.stringify({ error: failure.code }));
     } finally {
+      if (logSource !== undefined) {
+        options.logger?.({
+          event: "source_fetch",
+          source: logSource,
+          status,
+          elapsedMs: Math.round(performance.now() - start),
+          result,
+        });
+      }
       if (logCatalog) {
         options.logger?.({
           event: "catalog",
@@ -175,7 +277,8 @@ export function createGateway(config: GatewayConfig, options: GatewayOptions = {
   );
   server.maxConnections = 64;
   server.maxRequestsPerSocket = 50;
-  server.setTimeout(15_000, (socket) => socket.destroy());
+  // A session renewal can keep a source request silent for up to 75 s plus two fetches.
+  server.setTimeout(120_000, (socket) => socket.destroy());
   server.on("clientError", (_error, socket) => {
     socket.destroy();
   });

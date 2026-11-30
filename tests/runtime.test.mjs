@@ -57,7 +57,7 @@ globalThis.fetch = async (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   // `Headers` lowercases names: "cookie", "user-agent".
   const sent = Object.fromEntries(new Headers(init?.headers));
-  fetched.push({ url, headers: sent });
+  fetched.push({ url, headers: sent, method: init?.method, body: init?.body });
   const { status = 200, body = "", headers = {}, url: finalUrl } = await handler(url, sent);
   const response = new Response(body, { status, headers });
   Object.defineProperty(response, "url", { value: finalUrl ?? url });
@@ -65,8 +65,9 @@ globalThis.fetch = async (input, init) => {
 };
 
 let sleeps;
-async function install(source) {
+async function install(source, registerRedirectHandler) {
   globalThis.Application = ApplicationPolyfill();
+  if (registerRedirectHandler) Application.setRedirectHandler = registerRedirectHandler;
   sleeps = [];
   // The rate limiter pauses through Application.sleep: record the pause instead of waiting.
   Application.sleep = async (seconds) => {
@@ -351,6 +352,109 @@ function rowAction(form, id, event, ...args) {
   return Application.SelectorRegistry.selector(gatewayRow(form, id)[event])(...args);
 }
 
+await test("Juin Gateway conserva la porta HTTPS dedicata, normalizza 443 e rifiuta i percorsi", async () => {
+  const source = await installJuinGateway();
+  const form = await source.getSettingsForm();
+  const connection = gatewayRow(form, "gateway_connection").form;
+  const setOrigin = (value) => rowAction(connection, "gateway_origin", "onValueChange", value);
+  const setToken = () => rowAction(connection, "gateway_token", "onValueChange", GATEWAY_TOKEN);
+  const stored = () => Application.getSecureState("tascabile.networkGateway.connection");
+
+  await setOrigin("https://example.ddns.net:8445");
+  await setToken();
+  await connection.formDidSubmit();
+  assert.equal(stored().origin, "https://example.ddns.net:8445");
+
+  await setOrigin("https://example.ddns.net:443");
+  await setToken();
+  await connection.formDidSubmit();
+  assert.equal(stored().origin, "https://example.ddns.net");
+
+  await setOrigin("https://example.ddns.net/tascabile");
+  await assert.rejects(connection.formDidSubmit(), {
+    message:
+      "Inserisci un indirizzo HTTPS, anche con porta (es. https://example.ddns.net:8445), senza percorso.",
+  });
+  assert.equal(stored().origin, "https://example.ddns.net");
+  assert.equal(fetched.length, 0);
+});
+
+await test("Juin Gateway con stato vuoto usa gli endpoint nativi per Home, ricerca, scheda e reader", async () => {
+  const source = sources.JuinJutsu;
+  await install(source);
+  source.clearNetworkCache();
+  const form = await source.getSettingsForm();
+  assert.equal(Application.getState("tascabile.networkGateway.enabled"), undefined);
+  assert.equal(Application.getSecureState("tascabile.networkGateway.connection"), undefined);
+  assert.equal(gatewayRow(form, "gateway_enabled").value, false);
+  assert.equal(
+    form.getSections().find(({ id }) => id === "tascabile_network_gateway").header,
+    "Avanzate – Network Gateway (opzionale)",
+  );
+  assert.equal(gatewayRow(form, "gateway_info").title, "Spento per impostazione predefinita.");
+
+  const api = `${new URL(NATIVE_JUIN_CATALOG).origin}/api/reader`;
+  const latestUrl = `${api}/chapters/orderby/desc_created/per_page/30`;
+  const detailUrl = `${api}/comic/stub/choujin-x`;
+  const bodies = new Map(
+    await Promise.all(
+      [
+        [latestUrl, "latest-chapters"],
+        [`${NATIVE_JUIN_CATALOG}1`, "comics-page-1"],
+        [detailUrl, "comic-choujin-x"],
+      ].map(async ([url, name]) => [
+        url,
+        await readFile(`fixtures/juinjutsu/${name}.json`, "utf8"),
+      ]),
+    ),
+  );
+  bodies.set(`${NATIVE_JUIN_CATALOG}2`, '{"comics":[]}');
+  handler = (url, headers) => {
+    assert.equal(headers.authorization, undefined);
+    assert.ok(bodies.has(url), `Unexpected request: ${url}`);
+    return { ...juinCatalog(), body: bodies.get(url) };
+  };
+
+  for (const section of await source.getDiscoverSections()) {
+    assert.ok((await source.getDiscoverSectionItems(section)).items.length > 0, section.id);
+  }
+  const search = await source.getSearchResults({ title: "coppelion" });
+  assert.deepEqual(
+    search.items.map(({ mangaId }) => mangaId),
+    ["coppelion"],
+  );
+  const series = await source.getMangaDetails("choujin-x");
+  assert.equal(series.mangaInfo.primaryTitle, "Choujin X");
+  const [chapter] = await source.getChapters(series);
+  const pagesUrl = `${api}/chapter/id/${chapter.chapterId}`;
+  bodies.set(pagesUrl, await readFile("fixtures/juinjutsu/chapter-pages.json", "utf8"));
+  assert.equal((await source.getChapterDetails(chapter)).pages.length, 21);
+  assert.deepEqual(new Set(fetched.map(({ url }) => url)), new Set(bodies.keys()));
+});
+
+await test("Juin Gateway spento restituisce intatto il redirect nativo al gestore registrato", async () => {
+  const source = sources.JuinJutsu;
+  let registered;
+  await install(source, (selector) => {
+    registered = selector;
+  });
+  assert.equal(source.gateway.enabled, false);
+  assert.ok(registered);
+  const redirect = Application.SelectorRegistry.selector(registered);
+  const proposed = {
+    url: `${NATIVE_JUIN_CATALOG}2`,
+    method: "GET",
+    headers: { accept: "application/json" },
+  };
+  const response = {
+    url: `${NATIVE_JUIN_CATALOG}1`,
+    status: 302,
+    headers: { location: proposed.url },
+    cookies: [],
+  };
+  assert.equal(await redirect(proposed, response), proposed);
+});
+
 await test("Juin Gateway starts natively and saves credentials only through a submitted secure form", async () => {
   const source = await installJuinGateway();
   const form = await source.getSettingsForm();
@@ -526,4 +630,271 @@ await test("Juin Gateway stops waiting after its deadline and blocks redirects t
   } finally {
     settle(juinCatalog("late"));
   }
+});
+
+// ---------------------------------------------------------------- BatCave via Network Gateway (T5)
+
+const BATCAVE_FETCH = `${GATEWAY_ORIGIN}/v1/sources/batcave/fetch`;
+const BATCAVE_HOME = await readFile("fixtures/batcave/home-2026-10.html", "utf8");
+const BATCAVE_CHAPTER_DATA = await readFile("fixtures/batcave/chapter-data-2026-10.json", "utf8");
+const BATCAVE_DETAIL = await readFile("fixtures/batcave/detail-batman-2025-2026-10.html", "utf8");
+const batcave = { skip: !sources.Batcave && "Batcave missing (run npm run sync:comics)" };
+
+function gatewayJson(body, status = 200) {
+  return { status, headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
+}
+
+function relayed(body, { status = 200, type = "text/html; charset=utf-8", url } = {}) {
+  return gatewayJson({ status, url, headers: { "content-type": type }, body });
+}
+
+/** Fresh runtime; gateway timeouts wait until `expire()` instead of real seconds. */
+async function installBatCaveGateway({ configure = true, enable = true } = {}) {
+  const source = sources.Batcave;
+  await install(source);
+  source.gateway.reset();
+  source.requestManager.markBypassCompleted();
+  const rateSleep = Application.sleep;
+  const timers = [];
+  Application.sleep = (seconds) =>
+    seconds > 1 ? new Promise((resolve) => timers.push(resolve)) : rateSleep(seconds);
+  if (configure) source.gateway.configure(GATEWAY_ORIGIN, GATEWAY_TOKEN);
+  if (enable) source.gateway.setEnabled(true);
+  fetched.length = 0;
+  return { source, expire: () => timers.splice(0).forEach((resolve) => resolve()) };
+}
+
+const nativeBatCave = (url) => {
+  if (url === "https://batcave.biz/page/1") {
+    return { status: 200, headers: { "content-type": "text/html" }, body: BATCAVE_HOME };
+  }
+  return CHALLENGE;
+};
+
+await test(
+  "BatCave Gateway spento o incompleto: nessuna richiesta al gateway, nativo e banner",
+  batcave,
+  async () => {
+    for (const options of [
+      { configure: false, enable: false },
+      { configure: false, enable: true },
+      { configure: true, enable: false },
+    ]) {
+      const { source } = await installBatCaveGateway(options);
+      handler = nativeBatCave;
+      const { items } = await source.getDiscoverSectionItems({ id: "latest" }, undefined);
+      assert.ok(items.length > 10, JSON.stringify(options));
+      const banner = await source.getMangaDetails("1-x.html").catch((error) => error);
+      assert.equal(banner.type, "cloudflareError", JSON.stringify(options));
+      assert.ok(
+        fetched.every(
+          ({ url, headers }) => url.startsWith("https://batcave.biz/") && !headers.authorization,
+        ),
+        JSON.stringify(options),
+      );
+    }
+    const form = await sources.Batcave.getSettingsForm();
+    const section = form.getSections().find(({ id }) => id === "tascabile_network_gateway");
+    assert.equal(section.header, "Avanzate – Network Gateway (opzionale)");
+    assert.equal(gatewayRow(form, "gateway_enabled").value, false);
+  },
+);
+
+await test(
+  "BatCave Gateway incapsula le richieste della fonte e ricostruisce la risposta per i parser",
+  batcave,
+  async () => {
+    const { source } = await installBatCaveGateway();
+    handler = (url, headers) => {
+      assert.equal(url, BATCAVE_FETCH, "no direct request to batcave.biz");
+      assert.equal(headers.authorization, `Bearer ${GATEWAY_TOKEN}`);
+      // Paperback's cookie interceptor may add an empty header; no site cookie reaches the gateway.
+      assert.ok(!headers.cookie);
+      assert.equal(headers.referer, undefined);
+      assert.equal(headers["sec-fetch-mode"], undefined);
+      const envelope = JSON.parse(fetched.at(-1).body);
+      if (envelope.url.endsWith("getChapterData")) {
+        return relayed(BATCAVE_CHAPTER_DATA, { type: "application/json" });
+      }
+      if (envelope.url.endsWith(".html")) return relayed(BATCAVE_DETAIL);
+      return relayed(BATCAVE_HOME, { url: envelope.url });
+    };
+
+    const sections = await source.getDiscoverSections();
+    assert.ok(sections.length >= 1);
+    const latest = await source.getDiscoverSectionItems({ id: "latest" }, undefined);
+    assert.ok(latest.items.length > 10);
+    assert.deepEqual(JSON.parse(fetched.at(-1).body), {
+      method: "GET",
+      url: "https://batcave.biz/page/1",
+      headers: {},
+      body: null,
+    });
+    assert.equal(fetched.at(-1).method, "POST");
+
+    const series = await source.getMangaDetails("33758-batman-2025.html");
+    assert.equal(series.mangaInfo.primaryTitle, "Batman (2025-)");
+    const pages = await source.getChapterDetails({
+      chapterId: "reader/33758/1234abc",
+      sourceManga: { mangaId: "33758-batman-2025.html" },
+    });
+    assert.ok(pages.pages.length > 0);
+    assert.ok(pages.pages.every((page) => page.startsWith("https://")));
+    assert.deepEqual(JSON.parse(fetched.at(-1).body), {
+      method: "POST",
+      url: "https://batcave.biz/engine/ajax/controller.php?mod=api&action=reader/getChapterData",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ news_id: "33758", chapter_id: "1234" }),
+    });
+    assert.ok(fetched.every(({ url }) => url === BATCAVE_FETCH));
+    assert.match(source.gateway.statusLabel, /via gateway/u);
+
+    // The gateway only ever sees the source's page hosts; images stay native.
+    assert.equal(
+      source.gateway.routes({ url: "https://img.batcave.biz/1.webp", method: "GET" }),
+      false,
+    );
+    assert.equal(
+      source.gateway.routes({ url: "https://batcave.biz.evil.test/", method: "GET" }),
+      false,
+    );
+    assert.equal(source.gateway.routes({ url: "https://batcave.biz/", method: "GET" }), true);
+  },
+);
+
+await test("BatCave Gateway mantiene UTF-8 e gli status della fonte", batcave, async () => {
+  const { source } = await installBatCaveGateway();
+  const detail = BATCAVE_DETAIL.replaceAll("Batman (2025-)", "Batman – Café ★ 𝔅");
+  handler = () => relayed(detail);
+  const series = await source.getMangaDetails("33758-batman-2025.html");
+  assert.equal(series.mangaInfo.primaryTitle, "Batman – Café ★ 𝔅");
+  // Same bytes from the fallback encoder used where TextEncoder is missing.
+  const { TextEncoder: nativeEncoder } = globalThis;
+  globalThis.TextEncoder = undefined;
+  try {
+    const again = await source.getMangaDetails("33758-batman-2025.html");
+    assert.equal(again.mangaInfo.primaryTitle, "Batman – Café ★ 𝔅");
+  } finally {
+    globalThis.TextEncoder = nativeEncoder;
+  }
+  handler = () => relayed("<html><title>Not found</title></html>", { status: 404 });
+  await assert.rejects(source.getMangaDetails("1-missing.html"), /Content not found/u);
+  assert.ok(fetched.every(({ url }) => url === BATCAVE_FETCH));
+});
+
+const batcaveGatewayFailures = {
+  "verifica richiesta": () => gatewayJson({ error: "HUMAN_VERIFICATION_REQUIRED" }, 403),
+  "token rifiutato": () => gatewayJson({ error: "UNAUTHORIZED" }, 401),
+  "FlareSolverr fermo": () => gatewayJson({ error: "SOLVER_UNAVAILABLE" }, 503),
+  "errore della fonte": () => gatewayJson({ error: "UPSTREAM_UNAVAILABLE" }, 502),
+  "risposta non valida": () => gatewayJson({ status: "200", body: 1 }),
+  "pagina HTML del proxy": () => ({
+    status: 502,
+    headers: { "content-type": "text/html" },
+    body: "<h1>Bad gateway</h1>",
+  }),
+  irraggiungibile: () => {
+    throw new Error("simulated transport unavailable");
+  },
+};
+
+for (const [scenario, failure] of Object.entries(batcaveGatewayFailures)) {
+  await test(
+    `BatCave Gateway: ${scenario}, stessa richiesta via nativa con banner e pausa di 30 s`,
+    batcave,
+    async () => {
+      const { source } = await installBatCaveGateway();
+      handler = (url, headers) => {
+        if (url === BATCAVE_FETCH) return failure();
+        assert.equal(headers.authorization, undefined, "the token never reaches the site");
+        return CHALLENGE;
+      };
+      const banner = await source.getMangaDetails("1-x.html").catch((error) => error);
+      assert.equal(banner.type, "cloudflareError");
+      assert.equal(banner.resolutionRequest.url, "https://batcave.biz/1-x.html");
+      assert.deepEqual(
+        fetched.map(({ url }) => url),
+        [BATCAVE_FETCH, "https://batcave.biz/1-x.html"],
+      );
+      if (scenario === "token rifiutato") {
+        assert.equal(source.gateway.statusLabel, "Token rifiutato dal gateway");
+      }
+
+      // Paused: the next request goes native at once, without another gateway attempt.
+      source.requestManager.markBypassCompleted();
+      handler = nativeBatCave;
+      assert.ok(
+        (await source.getDiscoverSectionItems({ id: "latest" }, undefined)).items.length > 10,
+      );
+      assert.equal(fetched.filter(({ url }) => url === BATCAVE_FETCH).length, 1);
+    },
+  );
+}
+
+await test(
+  "BatCave Gateway: timeout, poi nativo; un redirect con il token viene annullato",
+  batcave,
+  async () => {
+    const { source, expire } = await installBatCaveGateway();
+    let settle;
+    let reachedGateway;
+    const reached = new Promise((resolve) => {
+      reachedGateway = resolve;
+    });
+    handler = (url) => {
+      if (url !== BATCAVE_FETCH) return nativeBatCave(url);
+      return new Promise((resolve) => {
+        settle = resolve;
+        reachedGateway();
+      });
+    };
+    const pending = source.getDiscoverSectionItems({ id: "latest" }, undefined);
+    await reached;
+    const proposed = { url: "https://different.example.test/", method: "GET" };
+    assert.equal(await source.gateway.handleRedirect(proposed, { url: BATCAVE_FETCH }), undefined);
+    assert.equal(
+      await source.gateway.handleRedirect(
+        { ...proposed, headers: { Authorization: `Bearer ${GATEWAY_TOKEN}` } },
+        { url: "https://batcave.biz/" },
+      ),
+      undefined,
+    );
+    assert.equal(
+      await source.gateway.handleRedirect(proposed, { url: "https://batcave.biz/" }),
+      proposed,
+    );
+    try {
+      expire();
+      assert.ok((await pending).items.length > 10);
+      assert.equal(fetched.at(-1).url, "https://batcave.biz/page/1");
+      assert.equal(fetched.at(-1).headers.authorization, undefined);
+    } finally {
+      settle(relayed(BATCAVE_HOME));
+    }
+  },
+);
+
+await test("BatCave Gateway: diagnosi dello stato della fonte sul gateway", batcave, async () => {
+  const { source } = await installBatCaveGateway({ enable: false });
+  const form = await source.getSettingsForm();
+  const status = async (sourcesField) => {
+    handler = () => gatewayJson({ ok: true, catalogEnabled: false, sources: sourcesField });
+    await rowAction(form, "gateway_check", "onSelect");
+    return source.gateway.statusLabel;
+  };
+  assert.equal(
+    await status([{ id: "batcave", enabled: true, solverConfigured: true }]),
+    "Gateway raggiungibile, fonte abilitata",
+  );
+  assert.match(
+    await status([{ id: "batcave", enabled: true, solverConfigured: false }]),
+    /senza servizio di verifica/u,
+  );
+  assert.equal(
+    await status([{ id: "batcave", enabled: false, solverConfigured: true }]),
+    "Fonte non abilitata sul gateway",
+  );
+  assert.equal(await status(undefined), "Fonte non abilitata sul gateway");
+  assert.ok(fetched.every(({ url }) => url === `${GATEWAY_ORIGIN}/v1/status`));
+  assert.equal(source.gateway.enabled, false);
 });

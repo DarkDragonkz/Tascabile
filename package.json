@@ -19,7 +19,8 @@
     "logcat": "paperback-cli logcat",
     "prepare": "husky",
     "test:core": "node --test tests/*.test.mjs",
-    "test:gateway": "node --test tests/network-gateway.test.mjs"
+    "test:gateway": "node --test tests/network-gateway.test.mjs tests/network-gateway-sources.test.mjs",
+    "test:sync-repro": "node scripts/check-comics-reproducible.mjs"
   },
   "devDependencies": {
     "@paperback/runtime-polyfills": "^1.0.0-alpha.92",

@@ -1,7 +1,8 @@
 # Sostituire gateway.example.com con il nome DNS del gateway.
 gateway.example.com {
+	# Nessuna direttiva log: access log spento, nessun header Authorization registrato.
 	@gateway {
-		path /healthz /v1/status /v1/juinjutsu/catalog
+		path /healthz /v1/status /v1/juinjutsu/catalog /v1/sources/*
 		# Per accesso via VPN diretta, aggiungere una riga remote_ip con i CIDR della VPN.
 	}
 
@@ -11,7 +12,8 @@ gateway.example.com {
 			header_down -Set-Cookie
 			transport http {
 				dial_timeout 2s
-				response_header_timeout 15s
+				# Un rinnovo della sessione può durare fino a 75 s.
+				response_header_timeout 120s
 			}
 		}
 	}

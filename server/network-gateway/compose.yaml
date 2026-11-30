@@ -13,10 +13,19 @@ services:
       GATEWAY_TOKEN_FILE: /run/secrets/gateway_token
       GATEWAY_CATALOG_URL: ${GATEWAY_CATALOG_URL:-}
       GATEWAY_TIMEOUT_MS: ${GATEWAY_TIMEOUT_MS:-3000}
+      # Fonti del registro servite da /v1/sources (es. batcave). Vuoto: nessuna.
+      GATEWAY_SOURCES: ${GATEWAY_SOURCES:-}
+      # FlareSolverr sulla rete condivisa (es. http://flaresolverr:8191/v1). Vuoto: nessun rinnovo.
+      GATEWAY_FLARESOLVERR_URL: ${GATEWAY_FLARESOLVERR_URL:-}
+      GATEWAY_FETCH_TIMEOUT_MS: ${GATEWAY_FETCH_TIMEOUT_MS:-10000}
     secrets:
       - gateway_token
     ports:
       - "127.0.0.1:${GATEWAY_PUBLISHED_PORT:-8787}:8787"
+    networks:
+      - default
+      # Rete condivisa con FlareSolverr: docker network create tascabile-net
+      - tascabile-net
     init: true
     read_only: true
     cap_drop:
@@ -43,6 +52,10 @@ services:
       options:
         max-size: 10m
         max-file: "3"
+
+networks:
+  tascabile-net:
+    external: true
 
 secrets:
   gateway_token:
