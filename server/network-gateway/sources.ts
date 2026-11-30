@@ -30,6 +30,17 @@ export interface SourceDefinition {
   readonly challengeMarkers: readonly string[];
   /** Paths that only serve a verification (redirect targets included). */
   readonly challengePaths: readonly string[];
+  /**
+   * Images the gateway may download for clients whose own TLS fingerprint is refused
+   * (`POST /v1/sources/{id}/image`). Exact host and a pattern on `pathname + search`.
+   * Absent: the source has no image route.
+   */
+  readonly images?: readonly ImageRule[];
+}
+
+export interface ImageRule {
+  readonly host: string;
+  readonly pattern: RegExp;
 }
 
 const BATCAVE_ORIGIN = "https://batcave.biz";
@@ -81,6 +92,16 @@ const BATCAVE: SourceDefinition = {
     "Для доступа к сайту необходимо включить JavaScript",
   ],
   challengePaths: ["/_c"],
+  images: [
+    // Chapter pages from the reader API, e.g. /img/34/33758/276264/1-<hash>.jpg?s=<signature>.
+    {
+      host: "img.batcave.biz",
+      pattern:
+        /^\/img\/\d{1,6}\/\d{1,9}\/\d{1,9}\/\d{1,4}-[\da-f]{8,64}\.(?:jpe?g|png|webp|gif)(?:\?s=[\w-]{1,128})?$/u,
+    },
+    // Covers and thumbnails of the listings and series pages.
+    { host: "batcave.biz", pattern: /^\/uploads\/[\w/.-]{1,256}\.(?:jpe?g|png|webp|gif)$/u },
+  ],
 };
 
 export const SOURCE_REGISTRY: Readonly<Record<string, SourceDefinition>> = {
@@ -131,6 +152,43 @@ export function sourceUrl(source: SourceDefinition, value: string): URL | undefi
     return undefined;
   }
   url.hash = "";
+  return url;
+}
+
+/** Parses an image URL allowed by the source's image rules, or undefined. */
+export function imageUrl(source: SourceDefinition, value: unknown): URL | undefined {
+  if (typeof value !== "string" || value.length > MAX_URL_LENGTH || !source.images)
+    return undefined;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return undefined;
+  }
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.port !== "" ||
+    isIP(url.hostname.replace(/^\[|\]$/gu, "")) !== 0 ||
+    url.pathname.includes("..")
+  ) {
+    return undefined;
+  }
+  url.hash = "";
+  const target = `${url.pathname}${url.search}`;
+  return source.images.some((rule) => rule.host === url.hostname && rule.pattern.test(target))
+    ? url
+    : undefined;
+}
+
+/** Validates the image envelope `{"url": "..."}`. Every refusal is INVALID_REQUEST. */
+export function parseImageRequest(source: SourceDefinition, value: unknown): URL {
+  if (!object(value) || Object.keys(value).some((key) => key !== "url")) {
+    throw new GatewayError("INVALID_REQUEST");
+  }
+  const url = imageUrl(source, value.url);
+  if (!url) throw new GatewayError("INVALID_REQUEST");
   return url;
 }
 

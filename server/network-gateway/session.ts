@@ -4,9 +4,12 @@ import { detectChallenge, isRealPage } from "./challenge.ts";
 import type { SourceFetch } from "./curl-transport.ts";
 import { GatewayError } from "./errors.ts";
 import type { Solver } from "./solver.ts";
-import { type SourceDefinition, type SourceRequest, sourceUrl } from "./sources.ts";
+import { imageUrl, type SourceDefinition, type SourceRequest, sourceUrl } from "./sources.ts";
 
 export const MAX_SOURCE_BODY_BYTES = 4 * 1024 * 1024;
+/** Images of the image route (a comic page is usually 0.3–3 MB). */
+export const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
+const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"]);
 const MAX_REDIRECTS = 3;
 const MAX_COOKIES = 64;
 const PER_SOURCE_CONCURRENCY = 4;
@@ -82,6 +85,13 @@ export interface SessionOptions {
   logger?: SessionLogger;
 }
 
+export interface ImageReply {
+  contentType: string;
+  body: Buffer;
+}
+
+type ImageExchange = { image: ImageReply } | { challenge: true };
+
 export interface SourceReply {
   status: number;
   url: string;
@@ -131,6 +141,7 @@ export class SourceSession {
   private readonly slots = new Semaphore(PER_SOURCE_CONCURRENCY, PER_SOURCE_QUEUE);
   private readonly counters = {
     requests: 0,
+    images: 0,
     challenges: 0,
     renewalsOk: 0,
     renewalsFailed: 0,
@@ -191,6 +202,110 @@ export class SourceSession {
       throw new GatewayError("HUMAN_VERIFICATION_REQUIRED");
     } finally {
       release();
+    }
+  }
+
+  /**
+   * Downloads an image of the source with the session's cookies and User-Agent, over the
+   * same transport as the pages. Same renewal rules as `fetch`: one retry after a renewal.
+   */
+  async image(url: URL): Promise<ImageReply> {
+    this.counters.images++;
+    const release = await this.slots.acquire(this.signal(this.options.fetchTimeoutMs));
+    try {
+      let renewed = false;
+      if (this.userAgent === undefined && this.options.solver) {
+        await this.renew();
+        renewed = true;
+      }
+      const generation = this.jarGeneration;
+      const result = await this.imageExchange(url);
+      if ("image" in result) return result.image;
+      this.counters.challenges++;
+      if (!this.options.solver) throw new GatewayError("HUMAN_VERIFICATION_REQUIRED");
+      if (!renewed && generation === this.jarGeneration) await this.renew();
+      const retry = await this.imageExchange(url);
+      if ("image" in retry) return retry.image;
+      this.counters.challenges++;
+      throw new GatewayError("HUMAN_VERIFICATION_REQUIRED");
+    } finally {
+      release();
+    }
+  }
+
+  private imageHeaders(): Record<string, string> {
+    const headers: Record<string, string> = {
+      accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+      "accept-language": this.source.headers["accept-language"] ?? "en-US,en;q=0.5",
+      referer: this.source.headers.referer ?? this.source.warmUpUrl,
+      "sec-fetch-dest": "image",
+      "sec-fetch-mode": "no-cors",
+      "sec-fetch-site": "same-site",
+      "user-agent": this.userAgent ?? FALLBACK_USER_AGENT,
+    };
+    const now = this.now();
+    const jar = [...this.cookies]
+      .filter(([, cookie]) => cookie.expires === undefined || cookie.expires > now)
+      .map(([name, cookie]) => `${name}=${cookie.value}`)
+      .join("; ");
+    if (jar) headers.cookie = jar;
+    return headers;
+  }
+
+  private async imageExchange(start: URL): Promise<ImageExchange> {
+    const signal = this.signal(this.options.fetchTimeoutMs);
+    const deadline = Date.now() + this.options.fetchTimeoutMs;
+    let url = start;
+    let navigation = true;
+    for (let hop = 0; ; hop++) {
+      const send = () => {
+        const headers = this.imageHeaders();
+        if (!navigation) {
+          for (const name of Object.keys(headers)) {
+            if (NAVIGATION_HEADERS.test(name)) delete headers[name];
+          }
+        }
+        return this.options.transport(url, {
+          method: "GET",
+          headers,
+          body: null,
+          maxBytes: MAX_IMAGE_BYTES,
+          signal,
+          timeoutMs: Math.max(1_000, deadline - Date.now()),
+        });
+      };
+      let response = await send();
+      if (navigation && !response.httpVersion.startsWith("2") && this.challenged(response, url)) {
+        navigation = false;
+        response = await send();
+      }
+      this.storeCookies(response.headers);
+      if (response.status >= 300 && response.status < 400) {
+        const location = first(response.headers.location);
+        let target: URL;
+        try {
+          target = new URL(location, url);
+        } catch {
+          throw new GatewayError("UPSTREAM_REDIRECT");
+        }
+        if (detectChallenge(this.source, { status: 200, headers: {}, body: "" }, target)) {
+          return { challenge: true };
+        }
+        const next = location ? imageUrl(this.source, target.href) : undefined;
+        if (!next || hop >= MAX_REDIRECTS) throw new GatewayError("UPSTREAM_REDIRECT");
+        url = next;
+        continue;
+      }
+      if (this.challenged(response, url)) return { challenge: true };
+      if (response.status === 404) throw new GatewayError("NOT_FOUND");
+      const contentType = first(response.headers["content-type"])
+        .split(";", 1)[0]!
+        .trim()
+        .toLowerCase();
+      if (response.status !== 200 || !IMAGE_TYPES.has(contentType) || response.body.length === 0) {
+        throw new GatewayError("UPSTREAM_INVALID");
+      }
+      return { image: { contentType, body: response.body } };
     }
   }
 

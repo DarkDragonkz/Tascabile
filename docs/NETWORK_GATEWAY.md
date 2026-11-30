@@ -50,6 +50,7 @@ Lato Paperback, `src/common/networkGateway.ts` contiene la connessione condivisa
 | `GET /v1/status` | Bearer | `{"ok":true,"catalogEnabled":false,"sources":[{"id":"batcave","enabled":true,"solverConfigured":true}]}`. `sources` elenca tutte le fonti del registro: `enabled` vale `true` se la fonte è in `GATEWAY_SOURCES`. `sourceTransport` riporta curl e libreria TLS (per esempio `"curl 8.14.1 OpenSSL/3.5.9"`) quando c’è almeno una fonte abilitata, altrimenti `null`. |
 | `GET /v1/juinjutsu/catalog?page=1` | Bearer | `{"comics":[...]}`, pagine da `1` a `20`, al massimo 30 record. |
 | `POST /v1/sources/{id}/fetch` | Bearer | Vedi sotto. |
+| `POST /v1/sources/{id}/image` | Bearer | L’immagine (`image/jpeg`, `png`, `webp`, `gif`, `avif`), vedi sotto. |
 | `GET /v1/metrics` | Bearer | Contatori del catalogo (`requests`, `failures`, `attempts`, `cacheHits`, `coalesced`, `inFlight`) e `sources.{id}` con `requests`, `challenges`, `renewalsOk`, `renewalsFailed`, `renewalAvgMs`, `cookieAgeSeconds`, `inFlight`. |
 
 ### `POST /v1/sources/{id}/fetch`
@@ -96,6 +97,28 @@ Risposta:
 | `503` | `BUSY`, `CATALOG_DISABLED`, `UPSTREAM_RATE_LIMITED`, `SOLVER_UNAVAILABLE`, `SOLVER_COOLDOWN` (con `Retry-After`) |
 | `504` | `UPSTREAM_TIMEOUT` |
 
+### `POST /v1/sources/{id}/image`
+
+Per i client la cui impronta TLS viene respinta anche sulle immagini (KOReader sul Kindle,
+provato il 30/11/2026 con Tascabile E-Ink: `img.batcave.biz` risponde con la verifica). Stesse
+regole dell’envelope di `/fetch` (JSON, `Content-Length`, massimo 64 KiB), corpo
+`{"url": "https://…"}` e nessun altro campo.
+
+- L’URL deve rispettare le regole `images` della fonte nel registro (host esatto, HTTPS, porta
+  443, nessun IP letterale, credenziali o `..`). Fonti senza `images` non hanno questa rotta.
+- Stessa sessione delle pagine: cookie e User-Agent di FlareSolverr, rinnovo e un solo nuovo
+  tentativo se l’immagine risponde con una verifica. Header da immagine (`sec-fetch-dest: image`,
+  `Referer` della fonte).
+- Risposta `200`: i byte dell’immagine con il loro `Content-Type`, `Cache-Control: no-store`.
+  Solo tipi immagine, fino a 12 MiB; redirect solo verso URL ammessi dalle stesse regole.
+- Errori JSON come `/fetch`: `400 INVALID_REQUEST`, `404 NOT_FOUND` (immagine assente sul
+  sito), `413 UPSTREAM_TOO_LARGE`, `502 UPSTREAM_INVALID` (non è un’immagine), `403
+  HUMAN_VERIFICATION_REQUIRED`, ecc.
+- Limite di richieste separato da quello delle pagine (raffica di 48, 300 al minuto), perché
+  un capitolo sono decine di immagini. Log `source_image` con sola fonte, status ed esito.
+- `/v1/status` riporta `images: true` per le fonti con questa rotta; `/v1/metrics` conta
+  `images` per fonte.
+
 ## Registro delle fonti
 
 Il registro è configurazione del server (`server/network-gateway/sources.ts`): il client indica soltanto l’ID della fonte e l’URL, mai host, destinazione del warm-up o parametri del solver. Ogni voce definisce:
@@ -108,6 +131,7 @@ Il registro è configurazione del server (`server/network-gateway/sources.ts`): 
 | `headers` | `Referer`, `Accept`, `Accept-Language` e `sec-fetch-*` come l’estensione nativa (la ricerca del sito rifiuta richieste senza `sec-fetch-*`); `Origin` solo con `POST`, come fa Chrome. |
 | `validPage` | `<title>` che contiene `BatCave.biz` |
 | `challengeMarkers`, `challengePaths` | Pagina proof-of-work DLE (`"POST", "/_v"`, `pow_nonce`), avviso JavaScript della protezione del sito, percorso `/_c` |
+| `images` | `img.batcave.biz` `/img/<n>/<id>/<cap>/<pag>-<hash>.<jpg\|png\|webp\|gif>[?s=…]` (pagine del lettore); `batcave.biz` `/uploads/….<jpg\|png\|webp\|gif>` (copertine) |
 
 **Aggiungere una fonte** (Read Comics Online, Niadd, Hasta Team…):
 
