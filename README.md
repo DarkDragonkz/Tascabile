@@ -46,7 +46,7 @@ I reader Comics vengono sincronizzati durante la build da [`Nicartjay/PaperbackE
 
 ### Network Gateway opzionale
 
-Juin Jutsu Team offre un Network Gateway opzionale e spento per impostazione predefinita. [Guida del Network Gateway](docs/NETWORK_GATEWAY.md).
+Juin Jutsu Team e BatCave offrono un Network Gateway opzionale, personale e spento per impostazione predefinita (per BatCave, sessioni rinnovate con FlareSolverr al posto del banner di verifica). [Guida del Network Gateway](docs/NETWORK_GATEWAY.md).
 
 ## Limiti noti
 

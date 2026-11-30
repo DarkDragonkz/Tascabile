@@ -142,6 +142,9 @@ export class BatCaveSearchForm extends AdvancedSearchForm {
 
 const BATCAVE_SETTINGS = `import { ButtonRow, Form, LabelRow, Section, ToggleRow } from "@paperback/types";
 
+import type { SourceGateway } from "../common/networkGateway";
+import { NetworkGatewayControls } from "../common/networkGatewayForm";
+
 const LATEST_KEY = "batcave.ui.latest";
 const TOP_RATED_KEY = "batcave.ui.topRated";
 const MOST_READ_KEY = "batcave.ui.mostRead";
@@ -153,6 +156,20 @@ function readBool(key: string, fallback: boolean): boolean {
 }
 
 export class BatCaveSettingsForm extends Form {
+  private readonly gatewayControls: NetworkGatewayControls;
+
+  constructor(gateway: SourceGateway) {
+    super();
+    this.gatewayControls = new NetworkGatewayControls(
+      gateway,
+      () => {
+        Application.invalidateDiscoverSections();
+        this.reloadForm();
+      },
+      () => this.reloadForm(),
+    );
+  }
+
   private update(key: string, value: boolean): void {
     Application.setState(value, key);
     Application.invalidateDiscoverSections();
@@ -239,6 +256,7 @@ export class BatCaveSettingsForm extends Form {
           }),
         ],
       ),
+      this.gatewayControls.section(),
     ];
   }
 }
@@ -473,9 +491,9 @@ await patchRegex(
 
 await patchExact(
   "src/Batcave/pbconfig.ts",
-  "BatCave version 1.4.12.9",
+  "BatCave version 1.4.12.10",
   '  version: "1.4.12.5",',
-  '  version: "1.4.12.9",',
+  '  version: "1.4.12.10",',
 );
 await patchExact(
   "src/Batcave/pbconfig.ts",
@@ -850,7 +868,69 @@ await patchRegex(
   "",
 );
 
+// Optional Network Gateway (docs/NETWORK_GATEWAY.md). Pages of batcave.biz go through
+// `gateway.schedule`, which repeats the request natively on any gateway failure, so the
+// Cloudflare banner below still applies. Images, the parsers and the native path are unchanged.
+await patchExact(
+  "src/Batcave/main.ts",
+  "BatCave gateway import",
+  'import { BatCaveSettingsForm } from "./settings";\n',
+  'import { BatCaveSettingsForm } from "./settings";\nimport { SourceGateway } from "../common/networkGateway";\n',
+);
+await patchExact(
+  "src/Batcave/main.ts",
+  "BatCave gateway instance",
+  'const BASE_URL = "https://batcave.biz";\n',
+  'const BASE_URL = "https://batcave.biz";\n\n// Off and unconfigured by default: then every request takes the native path.\nconst gateway = new SourceGateway("batcave", ["batcave.biz"]);\n',
+);
+await patchExact(
+  "src/Batcave/main.ts",
+  "BatCave gateway request bypass",
+  "  override async interceptRequest(request: Request): Promise<Request> {\n",
+  "  override async interceptRequest(request: Request): Promise<Request> {\n    // The gateway call carries its own headers and never the site's.\n    if (gateway.isGatewayRequest(request)) return request;\n",
+);
+await patchExact(
+  "src/Batcave/main.ts",
+  "BatCave gateway response bypass",
+  '  ): Promise<ArrayBuffer> {\n    if (response.headers?.["cf-mitigated"] === "challenge") {\n',
+  '  ): Promise<ArrayBuffer> {\n    if (gateway.isGatewayRequest(request)) return data;\n    if (response.headers?.["cf-mitigated"] === "challenge") {\n',
+);
+await patchExact(
+  "src/Batcave/main.ts",
+  "BatCave gateway field",
+  "export class BatCaveExtension implements BatCaveImplementation {\n",
+  "export class BatCaveExtension implements BatCaveImplementation {\n  readonly gateway = gateway;\n",
+);
+await patchExact(
+  "src/Batcave/main.ts",
+  "BatCave gateway redirect handler",
+  "    this.globalRateLimiter.registerInterceptor();\n  }\n",
+  '    this.globalRateLimiter.registerInterceptor();\n    Application.setRedirectHandler(Application.Selector(gateway, "handleRedirect"));\n  }\n',
+);
+await patchExact(
+  "src/Batcave/main.ts",
+  "BatCave gateway settings",
+  "    return new BatCaveSettingsForm();\n",
+  "    return new BatCaveSettingsForm(gateway);\n",
+);
+{
+  const source = await readFile("src/Batcave/main.ts", "utf8");
+  if (source.split("await Application.scheduleRequest(").length - 1 !== 3) {
+    throw new Error("BatCave requests changed; review the gateway transport before building.");
+  }
+  await writeFile(
+    "src/Batcave/main.ts",
+    source.replaceAll("await Application.scheduleRequest(", "await gateway.schedule("),
+  );
+}
+
 const batcave = await readFile("src/Batcave/main.ts", "utf8");
+if (
+  !batcave.includes("gateway.isGatewayRequest(request)") ||
+  batcave.includes("Application.scheduleRequest(")
+) {
+  throw new Error("BatCave Network Gateway transport was not installed.");
+}
 if (batcave.includes("images.weserv.nl")) {
   throw new Error("BatCave covers still go through images.weserv.nl, which BatCave refuses.");
 }

@@ -61,7 +61,7 @@ function rating(comic: JuinComic): ContentRating {
 }
 
 class JuinJutsuSettingsForm extends Form {
-  private readonly gatewayControls: NetworkGatewayControls<JuinComic[]>;
+  private readonly gatewayControls: NetworkGatewayControls;
 
   constructor(source: JuinJutsuExtension) {
     super();

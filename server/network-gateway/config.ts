@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
 
+import { parseSolverUrl } from "./solver.ts";
+import { parseSourceList } from "./sources.ts";
+
 export const MAX_PAGE = 20;
 export const MAX_BODY_BYTES = 256 * 1024;
 export const TOKEN_PATTERN = /^[\da-f]{64}$/iu;
@@ -11,6 +14,12 @@ export interface GatewayConfig {
   timeoutMs: number;
   token: string;
   catalog?: { origin: string; pathPrefix: string };
+  /** Sources from the server registry that clients may fetch through /v1/sources. */
+  sources: string[];
+  /** FlareSolverr endpoint; undefined disables session renewal. */
+  solver?: URL;
+  /** Budget of one ordinary source request, redirects included. */
+  fetchTimeoutMs: number;
 }
 
 function integer(value: string | undefined, fallback: number, min: number, max: number): number {
@@ -66,5 +75,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     timeoutMs: integer(env.GATEWAY_TIMEOUT_MS, 3_000, 250, 10_000),
     token: readToken(env),
     catalog: env.GATEWAY_CATALOG_URL ? parseCatalogTemplate(env.GATEWAY_CATALOG_URL) : undefined,
+    sources: parseSourceList(env.GATEWAY_SOURCES),
+    solver: env.GATEWAY_FLARESOLVERR_URL ? parseSolverUrl(env.GATEWAY_FLARESOLVERR_URL) : undefined,
+    fetchTimeoutMs: integer(env.GATEWAY_FETCH_TIMEOUT_MS, 10_000, 1_000, 30_000),
   };
 }

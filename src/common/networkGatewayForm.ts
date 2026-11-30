@@ -8,15 +8,15 @@ import {
   ToggleRow,
 } from "@paperback/types";
 
-import type { NetworkGateway } from "./networkGateway";
+import type { GatewayConnection } from "./networkGateway";
 
-class NetworkGatewayConnectionForm<T> extends Form {
+class NetworkGatewayConnectionForm extends Form {
   override readonly requiresExplicitSubmission = true;
   private origin: string;
   private token = "";
 
   constructor(
-    private readonly gateway: NetworkGateway<T>,
+    private readonly gateway: GatewayConnection,
     private readonly saved: () => void,
   ) {
     super();
@@ -35,7 +35,7 @@ class NetworkGatewayConnectionForm<T> extends Form {
             title: "Indirizzo HTTPS",
             value: this.origin,
             onValueChange: Application.Selector(
-              this as NetworkGatewayConnectionForm<T>,
+              this as NetworkGatewayConnectionForm,
               "updateOrigin",
             ),
           }),
@@ -44,7 +44,7 @@ class NetworkGatewayConnectionForm<T> extends Form {
             value: "",
             isSecureEntry: true,
             onValueChange: Application.Selector(
-              this as NetworkGatewayConnectionForm<T>,
+              this as NetworkGatewayConnectionForm,
               "updateToken",
             ),
           }),
@@ -72,9 +72,9 @@ class NetworkGatewayConnectionForm<T> extends Form {
   }
 }
 
-export class NetworkGatewayControls<T> {
+export class NetworkGatewayControls {
   constructor(
-    private readonly gateway: NetworkGateway<T>,
+    private readonly gateway: GatewayConnection,
     private readonly onChange: () => void,
     private readonly refresh: () => void,
   ) {}
@@ -85,13 +85,13 @@ export class NetworkGatewayControls<T> {
       [
         LabelRow("gateway_info", {
           title: "Spento per impostazione predefinita.",
-          subtitle: "Serve solo con un tuo servizio e una fonte che autorizza l’accesso.",
+          subtitle: "Serve solo con un tuo Network Gateway configurato.",
         }),
         ToggleRow("gateway_enabled", {
           title: "Abilita Network Gateway",
           subtitle: this.gateway.enabled ? "Modalità Gateway" : "Modalità nativa",
           value: this.gateway.enabled,
-          onValueChange: Application.Selector(this as NetworkGatewayControls<T>, "updateEnabled"),
+          onValueChange: Application.Selector(this as NetworkGatewayControls, "updateEnabled"),
         }),
         NavigationRow("gateway_connection", {
           title: "Configura connessione",
@@ -100,7 +100,7 @@ export class NetworkGatewayControls<T> {
         }),
         ButtonRow("gateway_check", {
           title: "Verifica connessione",
-          onSelect: Application.Selector(this as NetworkGatewayControls<T>, "check"),
+          onSelect: Application.Selector(this as NetworkGatewayControls, "check"),
         }),
         LabelRow("gateway_status", {
           title: "Stato del servizio",
@@ -108,11 +108,11 @@ export class NetworkGatewayControls<T> {
         }),
         ButtonRow("gateway_clear_cache", {
           title: "Svuota cache locale",
-          onSelect: Application.Selector(this as NetworkGatewayControls<T>, "clear"),
+          onSelect: Application.Selector(this as NetworkGatewayControls, "clear"),
         }),
         ButtonRow("gateway_reset", {
           title: "Ripristina impostazioni di rete",
-          onSelect: Application.Selector(this as NetworkGatewayControls<T>, "reset"),
+          onSelect: Application.Selector(this as NetworkGatewayControls, "reset"),
         }),
       ],
     );

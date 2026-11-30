@@ -1,9 +1,9 @@
 # Tascabile Network Gateway
 
-Servizio opzionale Node.js 24 per il catalogo Juin Jutsu. `GET /v1/juinjutsu/catalog?page=N` è disponibile quando l’operatore configura un endpoint FoOlSlide autorizzato. La modalità predefinita in Paperback è Nativa.
+Servizio personale e opzionale Node.js 24. Offre il catalogo Juin Jutsu (`GET /v1/juinjutsu/catalog?page=N`, con un endpoint FoOlSlide autorizzato) e le sessioni delle fonti del registro (`POST /v1/sources/{id}/fetch`, oggi BatCave), con cookie rinnovati da FlareSolverr quando la fonte chiede una verifica. Tutto è disattivato finché l’operatore non lo configura, e in Paperback la modalità predefinita è Nativa.
 
 - [Contratto API, sicurezza, installazione, Caddy e rollback](../../docs/NETWORK_GATEWAY.md)
-- [Test e protocollo iPhone](../../docs/NETWORK_GATEWAY_TESTING.md)
+- [Test, smoke test BatCave (`smoke-batcave.mjs`) e protocollo iPhone](../../docs/NETWORK_GATEWAY_TESTING.md)
 
 Per un controllo locale con Node.js 24, genera un token per il processo, avvia il servizio con il catalogo disabilitato e prova la health check da un altro terminale.
 

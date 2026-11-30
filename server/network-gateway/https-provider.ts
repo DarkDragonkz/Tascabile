@@ -58,7 +58,7 @@ export function isPublicAddress(address: string): boolean {
 
 export type ResolveAddresses = (hostname: string, signal: AbortSignal) => Promise<string[]>;
 
-const resolveAddresses: ResolveAddresses = async (hostname, signal) => {
+export const resolveAddresses: ResolveAddresses = async (hostname, signal) => {
   signal.throwIfAborted();
   const resolver = new Resolver();
   const cancel = () => resolver.cancel();

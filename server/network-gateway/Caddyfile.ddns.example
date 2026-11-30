@@ -1,7 +1,8 @@
 # Sostituire example.ddns.net con il proprio hostname DDNS.
 https://example.ddns.net:8445 {
+	# Nessuna direttiva log: access log spento, nessun header Authorization registrato.
 	@gateway {
-		path /healthz /v1/status /v1/juinjutsu/catalog
+		path /healthz /v1/status /v1/juinjutsu/catalog /v1/sources/*
 	}
 
 	handle @gateway {
@@ -10,7 +11,8 @@ https://example.ddns.net:8445 {
 			header_down -Set-Cookie
 			transport http {
 				dial_timeout 2s
-				response_header_timeout 15s
+				# Un rinnovo della sessione può durare fino a 75 s.
+				response_header_timeout 120s
 			}
 		}
 	}
