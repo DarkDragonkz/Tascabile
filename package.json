@@ -34,6 +34,12 @@
     "rolldown": "^1.2.8",
     "typescript": "^7.0.2"
   },
+  "overrides": {
+    "css-what": "^8.1.0",
+    "parse5": "^8.1.1",
+    "parse5-htmlparser2-tree-adapter": "^8.0.2",
+    "parse5-parser-stream": "^8.1.1"
+  },
   "repositoryDescription": "Manga e scanlation in italiano: MangaWorld, Niadd e nove fansub italiane, più due reader Comics in inglese.",
   "repositoryName": "Tascabile"
 }
