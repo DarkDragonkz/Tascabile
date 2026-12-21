@@ -75,7 +75,8 @@ class HomeSettings extends Form {
             minItemCount: 0,
             maxItemCount: Math.min(8, this.genres.length),
             onValueChange: Application.Selector(this as HomeSettings, "handleFavoriteGenresChange"),
-            isHidden: !favoritesEnabled,
+            // Never offer an empty list: confirming it would clear the saved choice.
+            isHidden: !favoritesEnabled || this.genres.length === 0,
           }),
         ],
       ),
@@ -175,6 +176,7 @@ class SearchSettings extends Form {
             minItemCount: 0,
             maxItemCount: 1,
             onValueChange: Application.Selector(this as SearchSettings, "handleDefaultTypeChange"),
+            isHidden: this.mangaTypes.length === 0,
           }),
         ],
       ),
@@ -232,6 +234,7 @@ class ContentSettings extends Form {
               this as ContentSettings,
               "handleHiddenGenresChange",
             ),
+            isHidden: this.genres.length === 0,
           }),
           SelectRow("hide_type", {
             title: "Tipologie nascoste",
@@ -240,6 +243,7 @@ class ContentSettings extends Form {
             minItemCount: 0,
             maxItemCount: this.mangaTypes.length,
             onValueChange: Application.Selector(this as ContentSettings, "handleHiddenTypesChange"),
+            isHidden: this.mangaTypes.length === 0,
           }),
         ],
       ),
@@ -364,6 +368,10 @@ export class Forms extends Form {
       Section(
         {
           id: "overview",
+          footer:
+            filter.getGenreFilter().length > 0
+              ? undefined
+              : "Filtri non disponibili: apri “Risoluzione problemi” e aggiornali.",
         },
         [
           NavigationRow("home_settings", {

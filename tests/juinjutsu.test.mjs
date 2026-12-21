@@ -33,6 +33,21 @@ await test("catalogue page lists series with stub IDs, HTTPS covers and clean sy
   assert.ok(comics.every((comic) => comic.coverUrl.startsWith("https://")));
 });
 
+await test("an invalid character code in one series does not break the catalogue", () => {
+  const comics = juin.parseComicList(
+    JSON.stringify({
+      comics: [
+        { id: 1, name: "Uno &#99999999; &#55357; &#232;", stub: "uno" },
+        { id: 2, name: "Due", stub: "due" },
+      ],
+    }),
+  );
+  assert.deepEqual(
+    comics.map(({ title }) => title),
+    ["Uno \uFFFD \uFFFD è", "Due"],
+  );
+});
+
 await test("latest chapters keep newest-first order with series, titles and dates", async () => {
   const updates = juin.parseLatestChapters(await fixture("latest-chapters"));
   assert.equal(updates.length, 30);

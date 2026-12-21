@@ -10,6 +10,7 @@ import { gzipSync } from "node:zlib";
 import { detectChallenge, isRealPage } from "../server/network-gateway/challenge.ts";
 import { readConfig } from "../server/network-gateway/config.ts";
 import { createGateway } from "../server/network-gateway/server.ts";
+import { Semaphore, SourceSession } from "../server/network-gateway/session.ts";
 import { parseSolverUrl } from "../server/network-gateway/solver.ts";
 import {
   imageUrl,
@@ -420,6 +421,122 @@ test("T3 renewal: a request still challenged after renewal fails without a secon
   await expectError(await fetchSource(home), 403, "HUMAN_VERIFICATION_REQUIRED");
   assert.equal(solverCalls.length, 1);
   assert.equal(upstreamCalls.length, 2);
+});
+
+test("T3 renewal: a page refused after a good renewal starts the cooldown, other pages keep working", async (t) => {
+  let clock = 1_000_000;
+  const { fetchSource, solverCalls } = await setup(t, {
+    now: () => clock,
+    site: (incoming, response) =>
+      html(response, incoming.url.startsWith("/search/") ? DLE_GUARD : HOME),
+    solver: () => solved(),
+  });
+  const blocked = (page) => ({ method: "GET", url: `https://batcave.biz/search/${page}` });
+  await expectError(await fetchSource(blocked(1)), 403, "HUMAN_VERIFICATION_REQUIRED");
+  for (const page of [2, 3, 4]) {
+    const refused = await fetchSource(blocked(page));
+    assert.equal(refused.headers.get("retry-after"), "60");
+    await expectError(refused, 503, "SOLVER_COOLDOWN");
+    // The session itself is good: the cooldown only stops new renewals.
+    assert.equal((await fetchSource(home)).status, 200);
+  }
+  assert.equal(solverCalls.length, 1);
+  clock += 61_000;
+  await expectError(await fetchSource(blocked(5)), 403, "HUMAN_VERIFICATION_REQUIRED");
+  assert.equal(solverCalls.length, 2);
+});
+
+test("T3 renewal: requests waiting for a renewal longer than the fetch timeout are not BUSY", async (t) => {
+  let trust = "trust1";
+  const { fetchSource, solverCalls } = await setup(t, {
+    env: { GATEWAY_FETCH_TIMEOUT_MS: "1000" },
+    site: guardedSite(() => trust),
+    solver: async (_body, count) => {
+      await new Promise((resolve) => setTimeout(resolve, 1_300));
+      return solved({
+        cookies: [{ name: "__guard_trust", value: `trust${count}`, domain: "batcave.biz" }],
+      });
+    },
+  });
+  const burst = async () =>
+    (
+      await Promise.all(
+        Array.from({ length: 8 }, (_, page) =>
+          fetchSource({ method: "GET", url: `https://batcave.biz/page/${page + 1}` }),
+        ),
+      )
+    ).map(({ status }) => status);
+  assert.deepEqual(await burst(), Array(8).fill(200), "cold session");
+  assert.equal(solverCalls.length, 1);
+  trust = "trust2";
+  assert.deepEqual(await burst(), Array(8).fill(200), "expired session");
+  assert.equal(solverCalls.length, 2);
+});
+
+test("T3 renewal: requests waiting for a renewal stay bounded", async () => {
+  const closing = new AbortController();
+  const session = new SourceSession(BATCAVE, {
+    transport: async () => assert.fail("no request before the renewal"),
+    solver: (_url, _wait, signal) =>
+      new Promise((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(new Error())),
+      ),
+    renewalGate: new Semaphore(1, 16),
+    fetchTimeoutMs: 10_000,
+    signal: closing.signal,
+  });
+  const request = { method: "GET", url: new URL("https://batcave.biz/"), headers: {}, body: null };
+  // Four slots and a queue of 32, as for ordinary requests.
+  const waiting = Array.from({ length: 36 }, () =>
+    session.fetch(request).catch(({ code }) => code),
+  );
+  await assert.rejects(session.fetch(request), { code: "BUSY" });
+  closing.abort();
+  assert.deepEqual(new Set(await Promise.all(waiting)), new Set(["SOLVER_UNAVAILABLE"]));
+});
+
+test("T3 renewal: a client that gives up does not stop the renewal the next request uses", async (t) => {
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const { origin, fetchSource, solverCalls } = await setup(t, {
+    solver: async () => {
+      await gate;
+      return solved();
+    },
+  });
+  const abandoned = fetch(`${origin}/v1/sources/batcave/fetch`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+    body: JSON.stringify(home),
+    signal: AbortSignal.timeout(100),
+  });
+  await assert.rejects(abandoned, { name: "TimeoutError" });
+  release();
+  assert.equal((await fetchSource(home)).status, 200);
+  assert.equal(solverCalls.length, 1);
+});
+
+test("T3 cookies: the WebDriver field `expiry` returned by FlareSolverr is honoured", async (t) => {
+  let clock = 1_800_000_000_000;
+  const { fetchSource, upstreamCalls } = await setup(t, {
+    now: () => clock,
+    site: (_incoming, response) => html(response, HOME),
+    solver: () =>
+      solved({
+        cookies: [
+          { name: "short", value: "1", domain: "batcave.biz", expiry: clock / 1_000 + 60 },
+          { name: "older", value: "2", domain: "batcave.biz", expires: clock / 1_000 + 60 },
+          { name: "session", value: "3", domain: "batcave.biz", expires: "-1" },
+        ],
+      }),
+  });
+  await fetchSource(home);
+  assert.equal(upstreamCalls.at(-1).headers.cookie, "short=1; older=2; session=3");
+  clock += 61_000;
+  await fetchSource(home);
+  assert.equal(upstreamCalls.at(-1).headers.cookie, "session=3");
 });
 
 test("T3 renewal: a warm-up that returns the interstitial is a false success and is rejected", async (t) => {

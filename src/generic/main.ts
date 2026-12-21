@@ -97,7 +97,8 @@ export abstract class MangaWorldGeneric
   }
 
   async getSettingsForm(): Promise<Form> {
-    await filter.populateFilter(this);
+    // The form holds the connection check: it opens even when the site gives no filters.
+    await filter.populateFilter(this).catch(() => {});
     return new Forms(this);
   }
 
@@ -425,7 +426,8 @@ export abstract class MangaWorldGeneric
   }
 
   async getSortingOptions(): Promise<SortingOption[]> {
-    await filter.populateFilter(this);
+    // Without sort orders the search still works, with the site's default one.
+    await filter.populateFilter(this).catch(() => {});
     return filter.getOrderFilter().map((item) => ({
       id: item.id,
       label: item.value,

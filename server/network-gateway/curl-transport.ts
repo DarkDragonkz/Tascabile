@@ -86,6 +86,8 @@ export function curlArgs(url: URL, address: string, init: SourceInit): string[] 
     "--disable",
     "--config",
     "-",
+    // Brackets in a source path are literal, not a range of URLs to fetch.
+    "--globoff",
     "--no-netrc",
     "--noproxy",
     "*",

@@ -491,9 +491,9 @@ await patchRegex(
 
 await patchExact(
   "src/Batcave/pbconfig.ts",
-  "BatCave version 1.4.12.10",
+  "BatCave version 1.4.12.11",
   '  version: "1.4.12.5",',
-  '  version: "1.4.12.10",',
+  '  version: "1.4.12.11",',
 );
 await patchExact(
   "src/Batcave/pbconfig.ts",
@@ -554,9 +554,9 @@ await writeFile(
 
 await patchExact(
   "src/ReadComicsOnline/pbconfig.ts",
-  "Read Comics Online version 1.4.15.9",
+  "Read Comics Online version 1.4.15.10",
   '  version: "1.4.15.5",',
-  '  version: "1.4.15.9",',
+  '  version: "1.4.15.10",',
 );
 await patchExact(
   "src/ReadComicsOnline/pbconfig.ts",
@@ -866,6 +866,47 @@ await patchRegex(
   "MMRCMS unused autocomplete types",
   /interface MMRCMSSuggestion \{[\s\S]*?\ninterface MMRCMSSearchResult \{[\s\S]*?\n\}\n\n/u,
   "",
+);
+
+// A page answering 200 with something else (maintenance, a changed layout, HTML instead of
+// JSON) was read as a series without chapters or a chapter without pages. Say so instead.
+await patchExact(
+  "src/Batcave/main.ts",
+  "BatCave missing chapter list",
+  "    if (!data) return [];\n",
+  '    if (!data) throw new Error("BatCave: chapter list not found on the series page.");\n',
+);
+await patchExact(
+  "src/Batcave/main.ts",
+  "BatCave empty chapter",
+  "      pages.push(this.absoluteUrl(trimmed));\n    }\n",
+  '      pages.push(this.absoluteUrl(trimmed));\n    }\n    if (pages.length === 0) throw new Error("BatCave: no pages returned for this chapter.");\n',
+);
+await patchExact(
+  MMRCMS,
+  "MMRCMS unrecognised series page",
+  "    return chapters;\n",
+  [
+    "    // A series may have no issues yet, but its page always has a title.",
+    '    if (chapters.length === 0 && $("h1.text-2xl").length === 0) {',
+    "      throw new Error(`${this.sourceName}: series page not recognised.`);",
+    "    }",
+    "    return chapters;",
+    "",
+  ].join("\n"),
+);
+await patchExact(
+  MMRCMS,
+  "MMRCMS empty chapter",
+  "      if (url) pages.push(url);\n    });\n",
+  [
+    "      if (url) pages.push(url);",
+    "    });",
+    "    if (pages.length === 0) {",
+    "      throw new Error(`${this.sourceName}: no pages found for this chapter.`);",
+    "    }",
+    "",
+  ].join("\n"),
 );
 
 // Optional Network Gateway (docs/NETWORK_GATEWAY.md). Pages of batcave.biz go through

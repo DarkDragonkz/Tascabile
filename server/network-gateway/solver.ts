@@ -68,8 +68,10 @@ function parseCookies(value: unknown): SolverCookie[] {
     ) {
       return [];
     }
-    const expires =
-      typeof cookie.expires === "number" && cookie.expires > 0 ? cookie.expires : undefined;
+    // FlareSolverr relays Selenium's cookies, whose field is `expiry`; old releases used `expires`.
+    const expires = [cookie.expiry, cookie.expires].find(
+      (value): value is number => typeof value === "number" && value > 0,
+    );
     return [
       { name: cookie.name, value: cookie.value, domain: cookie.domain.toLowerCase(), expires },
     ];

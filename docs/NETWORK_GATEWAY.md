@@ -157,6 +157,7 @@ Il trasporto (`curl-transport.ts`) conserva i controlli del trasporto Node:
 - risoluzione DNS e rifiuto degli indirizzi non pubblici in Node, prima di avviare curl;
 - `--resolve <host>:443:<ip verificato>`: curl si collega solo a quell’indirizzo, mentre SNI e verifica del certificato restano sul nome;
 - `--disable` come primo argomento (nessun `.curlrc`), `--no-netrc`, `--noproxy '*'`, ambiente vuoto, nessuna shell;
+- `--globoff`: le parentesi quadre dei percorsi (`/ComicList/y[from]=…`) sono testo, non un intervallo di URL da scaricare;
 - `--proto =https`, `--tlsv1.2`, `--compressed`, `--max-filesize` di 4 MiB, `--connect-timeout` e `--max-time` dal budget residuo, nessun `-L` (i redirect restano al ciclo della sessione);
 - URL, cookie, User-Agent, header e body passano su stdin (`--config -`), mai negli argomenti, che sono visibili in `/proc`;
 - nessun file: niente cookie jar di curl, il jar resta in memoria nel gateway;
@@ -173,7 +174,9 @@ L’esito dipende dall’impronta TLS di curl e OpenSSL: **ricostruisci l’imma
 2. La risposta di FlareSolverr è accettata solo se l’URL finale è della fonte, lo status è `200`, il marker positivo è presente e la pagina non è una verifica. Senza attesa FlareSolverr può riportare `ok` e `200` su una pagina intermedia del sito senza `<title>`: è un falso successo e viene rifiutato. Il gateway non usa le sessioni di FlareSolverr.
 3. Il gateway conserva solo i cookie dei domini della fonte e lo User-Agent di FlareSolverr, e li usa per tutte le richieste successive. Aggiorna il jar con i `Set-Cookie` della fonte. Niente su disco: un riavvio comporta un nuovo rinnovo.
 4. Una richiesta che incontra una verifica (403/429/503 di Cloudflare con `cf-ray` o pagina "Just a moment", header `cf-mitigated: challenge`, pagina intermedia piccola senza titolo con solo un avviso JavaScript, marker configurati, redirect verso un percorso di verifica) avvia un rinnovo e viene ripetuta **una sola volta**. Se il jar è già stato rinnovato da un’altra richiesta nel frattempo, la richiesta viene solo ripetuta con i cookie nuovi.
-5. Un solo rinnovo alla volta per fonte (le richieste concorrenti lo condividono) e uno solo alla volta su tutto il gateway. Dopo un rinnovo fallito, per 60 secondi la fonte risponde `SOLVER_COOLDOWN` invece di richiamare FlareSolverr.
+5. Un solo rinnovo alla volta per fonte (le richieste concorrenti lo condividono) e uno solo alla volta su tutto il gateway. Dopo un rinnovo fallito, o se la fonte rifiuta anche i cookie appena rinnovati, per 60 secondi il gateway non richiama FlareSolverr: le richieste che ne avrebbero bisogno ricevono `SOLVER_COOLDOWN`, le altre continuano con la sessione in uso.
+6. Chi aspetta un rinnovo non occupa uno dei 4 posti della fonte e non consuma il timeout della coda: riceve la pagina quando il rinnovo finisce. Il rinnovo prosegue anche se il client rinuncia, e serve alle richieste successive.
+7. La scadenza dei cookie di FlareSolverr si legge dal campo `expiry` di WebDriver (`expires` nelle versioni vecchie).
 
 | Limite | Valore |
 | --- | --- |
@@ -181,10 +184,12 @@ L’esito dipende dall’impronta TLS di curl e OpenSSL: **ricostruisci l’imma
 | Timeout di una richiesta normale | `GATEWAY_FETCH_TIMEOUT_MS`, default 10 s, redirect compresi |
 | Timeout del rinnovo | 75 s, attesa del turno compresa |
 | Redirect | Al massimo 3, solo verso host della stessa fonte in HTTPS; `303` e `301`/`302` dopo `POST` diventano `GET` |
-| Concorrenza | 4 richieste per fonte con coda di 32, 1 rinnovo globale con coda di 16 |
+| Concorrenza | 4 richieste per fonte con coda di 32 (attese del rinnovo comprese), 1 rinnovo globale con coda di 16 |
 | Rate limit | Quello esistente sul token: raffica di 24, 120 richieste al minuto |
 
-Il client BatCave aspetta il gateway fino a 45 secondi (il primo caricamento può includere un rinnovo), poi ripete la richiesta nativamente. Dopo qualunque errore del gateway (token rifiutato, verifica, solver fermo, timeout, 5xx, risposta non valida) le richieste vanno per la via nativa per 30 secondi.
+Il client BatCave aspetta il gateway fino a 45 secondi (il primo caricamento può includere un rinnovo), poi ripete la richiesta nativamente. Un rinnovo può arrivare a 75 secondi: il limite del client è più basso di proposito, per non raddoppiare l’attesa quando il gateway non risponde, e il rinnovo già avviato serve alle richieste seguenti.
+
+Ogni errore del gateway fa ripetere la richiesta nativamente. Gli errori che riguardano il gateway o la sessione (token rifiutato, fonte non abilitata, verifica, solver fermo, limite di richieste, timeout del client, risposta non valida) mandano anche le richieste successive per la via nativa per 30 secondi. Quelli che riguardano un solo indirizzo (`INVALID_REQUEST`, `ACCESS_DENIED`, `UPSTREAM_UNAVAILABLE`, `UPSTREAM_TIMEOUT`, `UPSTREAM_INVALID`, `UPSTREAM_REDIRECT`, `UPSTREAM_TOO_LARGE`) no: la richiesta dopo passa di nuovo dal gateway.
 
 ## Sicurezza
 

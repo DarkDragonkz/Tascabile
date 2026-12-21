@@ -325,6 +325,57 @@ await test(
   },
 );
 
+await test(
+  "Madara: a failed chapter list is an error, not a series without chapters",
+  { skip: !sources.ShinobiScans && "ShinobiScans missing" },
+  async () => {
+    const shinobi = sources.ShinobiScans;
+    const page = "<html><h1>Serie</h1></html>";
+    const embedded =
+      '<ul><li class="wp-manga-chapter"><a href="https://shinobiscans.com/manga/serie/capitolo-1/">Capitolo 1</a></li></ul>';
+    const chapters = (mangaId) => shinobi.getChapters({ mangaId, mangaInfo: {} });
+    const answer = (ajax, body) => (url) =>
+      url.endsWith("/ajax/chapters/") ? ajax : { status: 200, body };
+    await install(shinobi);
+
+    handler = answer({ status: 500 }, page);
+    await assert.rejects(chapters("rotta"), /elenco dei capitoli non disponibile \(HTTP 500\)/u);
+    // The failure is not cached: the next attempt reads the list.
+    handler = answer({ status: 200, body: embedded }, page);
+    assert.equal((await chapters("rotta")).length, 1);
+
+    handler = answer({ status: 500 }, embedded);
+    assert.equal((await chapters("vecchia")).length, 1, "chapters embedded in the page still work");
+    handler = answer({ status: 200, body: "" }, page);
+    assert.deepEqual(await chapters("vuota"), [], "a series may have no chapters yet");
+  },
+);
+
+await test(
+  "MangaWorld: settings and search sorting survive a site that is down",
+  { skip: !sources.MangaWorld && "MangaWorld missing" },
+  async () => {
+    const world = sources.MangaWorld;
+    await install(world);
+    world.requestManager.clearCache();
+    handler = () => ({ status: 503, body: "" });
+
+    // No saved filters: the connection check and "Aggiorna filtri" must stay reachable.
+    const empty = (await world.getSettingsForm()).getSections()[0];
+    assert.ok(empty.items.some(({ id }) => id === "maintenance_settings"));
+    assert.match(empty.footer, /filtri/iu);
+    assert.deepEqual(await world.getSortingOptions(), []);
+
+    // Filters saved eight days ago are better than none.
+    for (const key of [".genres", ".type", ".status", ".sort", ".year"]) {
+      Application.setState(JSON.stringify([{ id: "a", value: key }]), key);
+    }
+    Application.setState(String(Date.now() / 1000 - 8 * 86_400), "last-filter-fetch");
+    assert.equal((await world.getSettingsForm()).getSections()[0].footer, undefined);
+    assert.deepEqual(await world.getSortingOptions(), [{ id: "a", label: ".sort" }]);
+  },
+);
+
 const GATEWAY_ORIGIN = "https://gateway.example.test";
 const GATEWAY_TOKEN = "1".repeat(64);
 const NATIVE_JUIN_CATALOG = "https://www.juinjutsureader.ovh/api/reader/comics/page/";
@@ -786,7 +837,6 @@ const batcaveGatewayFailures = {
   "verifica richiesta": () => gatewayJson({ error: "HUMAN_VERIFICATION_REQUIRED" }, 403),
   "token rifiutato": () => gatewayJson({ error: "UNAUTHORIZED" }, 401),
   "FlareSolverr fermo": () => gatewayJson({ error: "SOLVER_UNAVAILABLE" }, 503),
-  "errore della fonte": () => gatewayJson({ error: "UPSTREAM_UNAVAILABLE" }, 502),
   "risposta non valida": () => gatewayJson({ status: "200", body: 1 }),
   "pagina HTML del proxy": () => ({
     status: 502,
@@ -827,6 +877,42 @@ for (const [scenario, failure] of Object.entries(batcaveGatewayFailures)) {
         (await source.getDiscoverSectionItems({ id: "latest" }, undefined)).items.length > 10,
       );
       assert.equal(fetched.filter(({ url }) => url === BATCAVE_FETCH).length, 1);
+    },
+  );
+}
+
+for (const [error, status] of [
+  ["INVALID_REQUEST", 400],
+  ["ACCESS_DENIED", 403],
+  ["UPSTREAM_UNAVAILABLE", 502],
+  ["UPSTREAM_INVALID", 502],
+  ["UPSTREAM_REDIRECT", 502],
+  ["UPSTREAM_TOO_LARGE", 502],
+  ["UPSTREAM_TIMEOUT", 504],
+]) {
+  await test(
+    `BatCave Gateway: ${error} riguarda un solo indirizzo, il gateway resta in uso`,
+    batcave,
+    async () => {
+      const { source } = await installBatCaveGateway();
+      handler = (url) => {
+        if (url !== BATCAVE_FETCH) return { status: 200, body: BATCAVE_DETAIL };
+        return JSON.parse(fetched.at(-1).body).url.endsWith(".html")
+          ? gatewayJson({ error }, status)
+          : relayed(BATCAVE_HOME);
+      };
+      const series = await source.getMangaDetails("33758-batman-2025.html");
+      assert.equal(series.mangaInfo.primaryTitle, "Batman (2025-)");
+      assert.equal(fetched.at(-1).url, "https://batcave.biz/33758-batman-2025.html");
+      assert.match(source.gateway.statusLabel, /ultima pagina/iu);
+
+      fetched.length = 0;
+      const latest = await source.getDiscoverSectionItems({ id: "latest" }, undefined);
+      assert.ok(latest.items.length > 10);
+      assert.deepEqual(
+        fetched.map(({ url }) => url),
+        [BATCAVE_FETCH],
+      );
     },
   );
 }

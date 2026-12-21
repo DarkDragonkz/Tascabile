@@ -156,6 +156,12 @@ class MadaraInterceptor extends PaperbackInterceptor {
   }
 }
 
+class ChapterListError extends Error {
+  constructor(name: string, status: number) {
+    super(`${name}: elenco dei capitoli non disponibile (HTTP ${status}).`);
+  }
+}
+
 /** Shared engine for the Madara WordPress theme; each site passes its own config. */
 export class MadaraExtension
   implements
@@ -344,9 +350,17 @@ export class MadaraExtension
   async getChapters(sourceManga: SourceManga): Promise<Chapter[]> {
     const mangaUrl = this.mangaUrl(sourceManga.mangaId);
     // Current Madara versions load chapters over AJAX; older pages still embed them.
-    let chapters = parseChapters(await this.fetchChapterList(mangaUrl));
+    let failure: ChapterListError | undefined;
+    const list = await this.fetchChapterList(mangaUrl).catch((error: unknown) => {
+      if (!(error instanceof ChapterListError)) throw error;
+      failure = error;
+      return "";
+    });
+    let chapters = parseChapters(list);
     if (chapters.length === 0)
       chapters = parseChapters(await this.fetchMangaPage(sourceManga.mangaId));
+    // Without embedded chapters either, an empty list would hide the failed request.
+    if (chapters.length === 0 && failure) throw failure;
 
     // Keep the site's order even when titles carry no usable number (extras, promos).
     return chapters.map((chapter, index) => ({
@@ -399,8 +413,9 @@ export class MadaraExtension
         method: "POST",
         headers: { "x-requested-with": "XMLHttpRequest" },
       });
-      // Not fatal: getChapters falls back to the chapters embedded in the series page.
-      return response.status >= 400 ? "" : Application.arrayBufferToUTF8String(data);
+      // Thrown so that the failure is not cached; getChapters tries the series page first.
+      if (response.status >= 400) throw new ChapterListError(this.config.name, response.status);
+      return Application.arrayBufferToUTF8String(data);
     });
   }
 

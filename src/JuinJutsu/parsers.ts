@@ -241,9 +241,15 @@ function cleanSynopsis(text: string): string {
     .trim();
 }
 
+/** Invalid codes become U+FFFD, as in a browser: `fromCodePoint` would throw. */
+function decodeCodePoint(code: number): string {
+  const valid = code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
+  return String.fromCodePoint(valid ? code : 0xfffd);
+}
+
 function decodeEntities(text: string): string {
   return text
-    .replace(/&#(\d+);/gu, (_, code: string) => String.fromCodePoint(Number(code)))
+    .replace(/&#(\d+);/gu, (_, code: string) => decodeCodePoint(Number(code)))
     .replace(/&quot;/gu, '"')
     .replace(/&#039;|&apos;/gu, "'")
     .replace(/&lt;/gu, "<")

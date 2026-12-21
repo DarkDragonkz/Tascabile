@@ -29,7 +29,8 @@ export type GatewayStatus =
   | "busy"
   | "limited"
   | "solverMissing"
-  | "solverDown";
+  | "solverDown"
+  | "pageFailed";
 
 const STATUS_LABELS: Record<GatewayStatus, string> = {
   unchecked: "Da verificare",
@@ -46,13 +47,28 @@ const STATUS_LABELS: Record<GatewayStatus, string> = {
   limited: "Limite di richieste raggiunto. Prova il percorso nativo.",
   solverMissing: "Gateway senza servizio di verifica: resta il percorso nativo",
   solverDown: "Servizio di verifica non disponibile: uso il percorso nativo",
+  pageFailed: "Gateway attivo: ultima pagina caricata dal percorso nativo",
 };
 
 class GatewayFailure extends Error {
-  constructor(readonly status: GatewayStatus) {
+  /** `pageOnly`: this address failed, the gateway and its session still work. */
+  constructor(
+    readonly status: GatewayStatus,
+    readonly pageOnly = false,
+  ) {
     super(STATUS_LABELS[status]);
   }
 }
+
+const PAGE_ERRORS: readonly unknown[] = [
+  "INVALID_REQUEST",
+  "ACCESS_DENIED",
+  "UPSTREAM_UNAVAILABLE",
+  "UPSTREAM_TIMEOUT",
+  "UPSTREAM_INVALID",
+  "UPSTREAM_REDIRECT",
+  "UPSTREAM_TOO_LARGE",
+];
 
 function gatewayOrigin(value: string): string | undefined {
   // A DNS name and an HTTPS origin. The deployment serves the API at the root.
@@ -86,19 +102,20 @@ function readConnection(): { origin: string; token: string } | undefined {
 
 function failureFor(status: number, data: unknown): GatewayFailure {
   const code = data && typeof data === "object" && "error" in data ? data.error : undefined;
+  const pageOnly = PAGE_ERRORS.includes(code);
   if (status === 401) return new GatewayFailure("authentication");
   if (code === "HUMAN_VERIFICATION_REQUIRED") return new GatewayFailure("verification");
-  if (code === "ACCESS_DENIED" || status === 403) return new GatewayFailure("denied");
+  if (code === "ACCESS_DENIED" || status === 403) return new GatewayFailure("denied", pageOnly);
   if (code === "CATALOG_DISABLED" || code === "UNKNOWN_SOURCE")
     return new GatewayFailure("disabled");
   if (code === "SOLVER_UNAVAILABLE" || code === "SOLVER_COOLDOWN")
     return new GatewayFailure("solverDown");
   if (code === "UPSTREAM_INVALID" || code === "UPSTREAM_REDIRECT" || code === "UPSTREAM_TOO_LARGE")
-    return new GatewayFailure("invalid");
+    return new GatewayFailure("invalid", pageOnly);
   if (status === 429 || code === "UPSTREAM_RATE_LIMITED" || code === "BUSY") {
     return new GatewayFailure("limited");
   }
-  return new GatewayFailure("unavailable");
+  return new GatewayFailure("unavailable", pageOnly);
 }
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -405,6 +422,15 @@ export class SourceGateway extends GatewayConnection {
     );
     if (!object(entry) || entry.enabled !== true) return "disabled";
     return entry.solverConfigured === true ? "configured" : "solverMissing";
+  }
+
+  /** One bad address must not send the source's other pages to the native path. */
+  protected override recordFailure(error: unknown, generation: number): void {
+    if (!(error instanceof GatewayFailure) || !error.pageOnly) {
+      super.recordFailure(error, generation);
+    } else if (generation === this.generation) {
+      this.status = "pageFailed";
+    }
   }
 
   /** Only page requests to the source's own hosts, while the gateway is on and not paused. */

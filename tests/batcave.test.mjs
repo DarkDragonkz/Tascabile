@@ -17,6 +17,8 @@ const fixture = (name) => readFile(`fixtures/batcave/${name}`);
 const requests = [];
 // When set, every page except the site root answers with this status and an error page.
 let failWith;
+// When set, every request answers 200 with this body.
+let answerWith;
 let source;
 if (synced) {
   await mkdir("node_modules/.cache", { recursive: true });
@@ -52,6 +54,13 @@ if (synced) {
         );
         return [
           { status: failWith, headers: { "content-type": "text/html" }, url: request.url },
+          page.buffer,
+        ];
+      }
+      if (answerWith !== undefined) {
+        const page = new TextEncoder().encode(answerWith);
+        return [
+          { status: 200, headers: { "content-type": "text/html" }, url: request.url },
           page.buffer,
         ];
       }
@@ -181,3 +190,20 @@ await batcaveTest("chapter pages come from the reader API in order", async () =>
     ["1", "2", "3"],
   );
 });
+
+await batcaveTest(
+  "an unrecognised answer is an error, not an empty series or chapter",
+  async () => {
+    const sourceManga = { mangaId: "33758-batman-2025.html" };
+    const chapter = { chapterId: "reader/33758/276264", sourceManga };
+    try {
+      for (const page of ["<html><title>Maintenance</title></html>", '{"data":{"images":[]}}']) {
+        answerWith = page;
+        await assert.rejects(source.getChapters(sourceManga), /BatCave: chapter list not found/u);
+        await assert.rejects(source.getChapterDetails(chapter), /BatCave: no pages/u);
+      }
+    } finally {
+      answerWith = undefined;
+    }
+  },
+);

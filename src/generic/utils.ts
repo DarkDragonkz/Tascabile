@@ -71,6 +71,18 @@ function isOptionList(value: unknown): value is OptionItem[] {
   );
 }
 
+const FILTER_KEYS = [".genres", ".type", ".status", ".sort", ".year"];
+
+/** A saved list, empty when missing or corrupted. */
+function savedOptions(key: string): OptionItem[] {
+  try {
+    const value: unknown = JSON.parse(String(Application.getState(key)));
+    return isOptionList(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
+
 export class FilterPreferences {
   private yearFilter: OptionItem[] = [];
   private genreFilter: OptionItem[] = [];
@@ -98,55 +110,57 @@ export class FilterPreferences {
     return this.yearFilter;
   }
 
+  /**
+   * Loads the filters saved in the last week, or the site's current ones. When the site
+   * fails, older saved filters are used; the error is thrown only without any, or with
+   * `force` ("Aggiorna filtri adesso" has to report it).
+   */
   async populateFilter(source: MangaWorldGeneric, force = false): Promise<void> {
     const lastFilterFetch = Number(Application.getState("last-filter-fetch") ?? 0);
-    const cached = lastFilterFetch + 604800 > new Date().valueOf() / 1000;
+    const recent = lastFilterFetch + 604800 > new Date().valueOf() / 1000;
+    const saved = FILTER_KEYS.map(savedOptions);
+    if (recent && !force && saved.every((list) => list.length > 0)) return this.apply(saved);
 
-    if (cached && !force) {
-      const genres = Application.getState(".genres") as string | undefined;
-      const type = Application.getState(".type") as string | undefined;
-      const status = Application.getState(".status") as string | undefined;
-      const sort = Application.getState(".sort") as string | undefined;
-      const year = Application.getState(".year") as string | undefined;
-
-      if (genres && type && status && sort && year) {
-        try {
-          const values = [genres, type, status, sort, year].map(
-            (value) => JSON.parse(value) as unknown,
-          );
-          if (values.every(isOptionList)) {
-            [
-              this.genreFilter,
-              this.mangaTypeFilter,
-              this.statusFilter,
-              this.orderFilter,
-              this.yearFilter,
-            ] = values;
-            return;
-          }
-        } catch {
-          // Refetch corrupted persisted data instead of blocking settings and search.
-        }
+    let fetched: OptionItem[][];
+    try {
+      fetched = this.parseFilterPage(await source.requestManager.parseFilters(source));
+      if (fetched.every((list) => list.length === 0)) {
+        throw new Error("MangaWorld: elenco dei filtri non riconosciuto.");
       }
+    } catch (error) {
+      if (force || saved.every((list) => list.length === 0)) throw error;
+      return this.apply(saved);
     }
 
-    const html = await source.requestManager.parseFilters(source);
-    const windowEntry = jsonParser.getWindowEntry(html);
-    const JSONFilter = this.extractOptionJSON(windowEntry);
+    // A list missing from the page keeps its saved values and is asked again next time.
+    this.apply(fetched.map((list, index) => (list.length > 0 ? list : (saved[index] ?? []))));
+    fetched.forEach((list, index) => {
+      if (list.length > 0) Application.setState(JSON.stringify(list), FILTER_KEYS[index]!);
+    });
+    if (fetched.every((list) => list.length > 0)) {
+      Application.setState(String(new Date().valueOf() / 1000), "last-filter-fetch");
+    }
+  }
+
+  /** Lists in the order of `FILTER_KEYS`. */
+  private apply([genres = [], type = [], status = [], sort = [], year = []]: OptionItem[][]): void {
+    this.genreFilter = genres;
+    this.mangaTypeFilter = type;
+    this.statusFilter = status;
+    this.orderFilter = sort;
+    this.yearFilter = year;
+  }
+
+  private parseFilterPage(html: string): OptionItem[][] {
+    const { genres, year } = this.extractOptionJSON(jsonParser.getWindowEntry(html));
     const $ = cheerio.load(html);
-
-    this.mangaTypeFilter = this.extractOptions($, ".type");
-    this.statusFilter = this.extractOptions($, ".status");
-    this.orderFilter = this.extractOptions($, ".sort");
-    this.genreFilter = JSONFilter.genres;
-    this.yearFilter = JSONFilter.year;
-
-    Application.setState(JSON.stringify(this.genreFilter), ".genres");
-    Application.setState(JSON.stringify(this.mangaTypeFilter), ".type");
-    Application.setState(JSON.stringify(this.statusFilter), ".status");
-    Application.setState(JSON.stringify(this.orderFilter), ".sort");
-    Application.setState(JSON.stringify(this.yearFilter), ".year");
-    Application.setState(String(new Date().valueOf() / 1000), "last-filter-fetch");
+    return [
+      genres,
+      this.extractOptions($, ".type"),
+      this.extractOptions($, ".status"),
+      this.extractOptions($, ".sort"),
+      year,
+    ];
   }
 
   extractOptions($: cheerio.CheerioAPI, filterSelector: string): OptionItem[] {

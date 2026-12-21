@@ -185,6 +185,36 @@ for (const broken of ["{broken", "null", '[{"id":5,"value":"wrong"}]']) {
   });
 }
 
+await test("an unrecognised filter page keeps the saved filters and is never stored", async () => {
+  const keys = [".genres", ".type", ".status", ".sort", ".year"];
+  const saved = (key) => JSON.stringify([{ id: "saved", value: key }]);
+  const weekOld = String(Date.now() / 1000 - 8 * 86_400);
+  let page = '<script>$MC=(window.$MC||[]).concat({"o":{"w":[]}})</script>';
+  const source = { requestManager: { parseFilters: async () => page } };
+
+  const none = new FilterPreferences();
+  await assert.rejects(none.populateFilter(source), /filtri/u);
+  assert.equal(state.size, 0);
+
+  for (const key of keys) state.set(key, saved(key));
+  state.set("last-filter-fetch", weekOld);
+  const stale = new FilterPreferences();
+  await stale.populateFilter(source);
+  assert.deepEqual(stale.getGenreFilter(), [{ id: "saved", value: ".genres" }]);
+  assert.equal(state.get(".genres"), saved(".genres"));
+  assert.equal(state.get("last-filter-fetch"), weekOld, "still due for a refresh");
+  // "Aggiorna filtri adesso" must say that it failed.
+  await assert.rejects(stale.populateFilter(source, true), /filtri/u);
+
+  // Empty lists saved as recent by an earlier version are fetched again.
+  for (const key of keys) state.set(key, "[]");
+  state.set("last-filter-fetch", String(Date.now() / 1000));
+  page = fixture;
+  const recovered = new FilterPreferences();
+  await recovered.populateFilter(source);
+  assert.ok(recovered.getOrderFilter().length > 0);
+});
+
 await test("chapter lookup supports volumes and standalone chapters in the same manga", () => {
   const parser = new JsonParser();
   const pages = {

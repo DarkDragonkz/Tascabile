@@ -1,12 +1,16 @@
 // curl transport of the source sessions, run against tests/helpers/fake-curl.mjs (no network).
 import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
+import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
 import {
   configString,
   createCurlTransport,
+  curlArgs,
+  curlConfig,
   curlVersion,
 } from "../server/network-gateway/curl-transport.ts";
 
@@ -63,7 +67,14 @@ test("curl: fixed arguments, pinned address, and secrets only on stdin", async (
   assert.equal(pair("--noproxy"), "*");
   assert.equal(pair("--max-filesize"), String(4 * 1024 * 1024));
   assert.equal(pair("--max-time"), "10.0");
-  for (const flag of ["--http2", "--tlsv1.2", "--compressed", "--no-netrc", "--include"]) {
+  for (const flag of [
+    "--http2",
+    "--tlsv1.2",
+    "--compressed",
+    "--no-netrc",
+    "--include",
+    "--globoff",
+  ]) {
     assert.ok(args.includes(flag), flag);
   }
   for (const flag of ["-L", "--location", "--cookie-jar", "-c", "--insecure", "-k"]) {
@@ -187,3 +198,38 @@ test("curl: version string for /v1/status, and a missing curl is reported", asyn
     /curl unavailable/u,
   );
 });
+
+// The fake curl cannot show how curl reads a URL: these run the installed one. Every
+// connection goes to a loopback listener (--connect-to), never to the source.
+const realCurl = spawnSync("curl", ["--version"]).status === 0;
+
+for (const path of ["/ComicList/y[from]=2020/y[to]=2024/", "/search/[1-3]"]) {
+  test(
+    `real curl: ${path} is one literal request, not a range`,
+    { skip: !realCurl && "curl is not installed" },
+    async (t) => {
+      let connections = 0;
+      const server = createServer((socket) => {
+        connections++;
+        socket.on("error", () => {});
+        socket.destroy();
+      });
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      t.after(() => server.close());
+      const args = curlArgs(url(path), "127.0.0.1", init())
+        // Windows builds of curl may lack HTTP/2; it does not change URL parsing.
+        .filter((argument) => argument !== "--http2");
+      const child = spawn("curl", [
+        ...args,
+        "--connect-to",
+        `::127.0.0.1:${server.address().port}`,
+      ]);
+      child.stdin.end(curlConfig(url(path), init()));
+      const [code] = await once(child, "close");
+      // 3 is "URL malformed" (bad range); here the listener just drops the TLS handshake.
+      assert.notEqual(code, 3);
+      assert.equal(connections, 1);
+    },
+  );
+}

@@ -90,8 +90,6 @@ export interface ImageReply {
   body: Buffer;
 }
 
-type ImageExchange = { image: ImageReply } | { challenge: true };
-
 export interface SourceReply {
   status: number;
   url: string;
@@ -105,7 +103,7 @@ interface StoredCookie {
   expires?: number;
 }
 
-type Exchange = { reply: SourceReply } | { challenge: true };
+type Exchange<T> = { value: T } | { challenge: true };
 
 const COOKIE_NAME = /^[!#$%&'*+\-.^\w`|~]{1,256}$/u;
 const COOKIE_VALUE = /^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]{0,4096}$/u;
@@ -138,6 +136,8 @@ export class SourceSession {
   private jarGeneration = 0;
   private renewal?: Promise<void>;
   private cooldownUntil = 0;
+  /** Requests being served, including those waiting for a renewal or a slot. */
+  private pending = 0;
   private readonly slots = new Semaphore(PER_SOURCE_CONCURRENCY, PER_SOURCE_QUEUE);
   private readonly counters = {
     requests: 0,
@@ -180,57 +180,85 @@ export class SourceSession {
     this.jarGeneration++;
   }
 
-  async fetch(request: SourceRequest): Promise<SourceReply> {
+  fetch(request: SourceRequest): Promise<SourceReply> {
     this.counters.requests++;
-    const release = await this.slots.acquire(this.signal(this.options.fetchTimeoutMs));
-    try {
-      let renewed = false;
-      if (this.userAgent === undefined && this.options.solver) {
-        await this.renew();
-        renewed = true;
-      }
-      const generation = this.jarGeneration;
-      const result = await this.exchange(request);
-      if ("reply" in result) return result.reply;
-      this.counters.challenges++;
-      if (!this.options.solver) throw new GatewayError("HUMAN_VERIFICATION_REQUIRED");
-      // Another request may have renewed meanwhile: then only retry with its cookies.
-      if (!renewed && generation === this.jarGeneration) await this.renew();
-      const retry = await this.exchange(request);
-      if ("reply" in retry) return retry.reply;
-      this.counters.challenges++;
-      throw new GatewayError("HUMAN_VERIFICATION_REQUIRED");
-    } finally {
-      release();
-    }
+    return this.run(() => this.exchange(request));
   }
 
   /**
    * Downloads an image of the source with the session's cookies and User-Agent, over the
    * same transport as the pages. Same renewal rules as `fetch`: one retry after a renewal.
    */
-  async image(url: URL): Promise<ImageReply> {
+  image(url: URL): Promise<ImageReply> {
     this.counters.images++;
-    const release = await this.slots.acquire(this.signal(this.options.fetchTimeoutMs));
+    return this.run(() => this.imageExchange(url));
+  }
+
+  /**
+   * One exchange, repeated once after a challenge. A renewal takes far longer than an
+   * exchange, so nobody holds a slot, or waits for one, while it runs.
+   */
+  private async run<T>(exchange: () => Promise<Exchange<T>>): Promise<T> {
+    if (this.pending >= PER_SOURCE_CONCURRENCY + PER_SOURCE_QUEUE) {
+      throw new GatewayError("BUSY", false, 1);
+    }
+    this.pending++;
+    let release: (() => void) | undefined;
     try {
-      let renewed = false;
-      if (this.userAgent === undefined && this.options.solver) {
-        await this.renew();
-        renewed = true;
+      let renewed = await this.ready();
+      release = await this.slot();
+      // Queued while another request found the session expired: start with its cookies.
+      if (!renewed && this.renewal) {
+        release();
+        renewed = await this.ready();
+        release = await this.slot();
       }
-      const generation = this.jarGeneration;
-      const result = await this.imageExchange(url);
-      if ("image" in result) return result.image;
+      let generation = this.jarGeneration;
+      const result = await exchange();
+      if ("value" in result) return result.value;
       this.counters.challenges++;
       if (!this.options.solver) throw new GatewayError("HUMAN_VERIFICATION_REQUIRED");
-      if (!renewed && generation === this.jarGeneration) await this.renew();
-      const retry = await this.imageExchange(url);
-      if ("image" in retry) return retry.image;
+      // Another request may have renewed meanwhile: then only retry with its cookies.
+      if (!renewed && generation === this.jarGeneration) {
+        release();
+        await this.renew();
+        release = await this.slot();
+      }
+      generation = this.jarGeneration;
+      const retry = await exchange();
+      if ("value" in retry) return retry.value;
       this.counters.challenges++;
+      // The newest cookies are refused too: another renewal now would change nothing.
+      if (generation === this.jarGeneration) this.coolDown();
       throw new GatewayError("HUMAN_VERIFICATION_REQUIRED");
     } finally {
-      release();
+      release?.();
+      this.pending--;
     }
+  }
+
+  private slot(): Promise<() => void> {
+    return this.slots.acquire(this.signal(this.options.fetchTimeoutMs));
+  }
+
+  /** Waits for the renewal of a cold session, or one in progress; true with new cookies. */
+  private async ready(): Promise<boolean> {
+    if (!this.options.solver) return false;
+    if (this.userAgent === undefined) {
+      await this.renew();
+      return true;
+    }
+    // After a failed renewal the current cookies may still do for this request.
+    return (
+      this.renewal?.then(
+        () => true,
+        () => false,
+      ) ?? false
+    );
+  }
+
+  private coolDown(): void {
+    this.cooldownUntil = this.now() + (this.options.cooldownMs ?? 60_000);
   }
 
   private imageHeaders(): Record<string, string> {
@@ -252,7 +280,7 @@ export class SourceSession {
     return headers;
   }
 
-  private async imageExchange(start: URL): Promise<ImageExchange> {
+  private async imageExchange(start: URL): Promise<Exchange<ImageReply>> {
     const signal = this.signal(this.options.fetchTimeoutMs);
     const deadline = Date.now() + this.options.fetchTimeoutMs;
     let url = start;
@@ -305,7 +333,7 @@ export class SourceSession {
       if (response.status !== 200 || !IMAGE_TYPES.has(contentType) || response.body.length === 0) {
         throw new GatewayError("UPSTREAM_INVALID");
       }
-      return { image: { contentType, body: response.body } };
+      return { value: { contentType, body: response.body } };
     }
   }
 
@@ -316,7 +344,7 @@ export class SourceSession {
     ]);
   }
 
-  /** Single-flight per source, one renewal at a time across sources, cooldown after failure. */
+  /** Single-flight per source, one renewal at a time across sources, none during the cooldown. */
   private renew(): Promise<void> {
     if (this.renewal) return this.renewal;
     const remaining = Math.ceil((this.cooldownUntil - this.now()) / 1_000);
@@ -369,7 +397,7 @@ export class SourceSession {
             ? error
             : new GatewayError("SOLVER_UNAVAILABLE");
         this.counters.renewalsFailed++;
-        this.cooldownUntil = this.now() + (this.options.cooldownMs ?? 60_000);
+        this.coolDown();
         this.options.logger?.({
           event: "session_renewal",
           source: this.source.id,
@@ -448,7 +476,7 @@ export class SourceSession {
     );
   }
 
-  private async exchange(request: SourceRequest): Promise<Exchange> {
+  private async exchange(request: SourceRequest): Promise<Exchange<SourceReply>> {
     const signal = this.signal(this.options.fetchTimeoutMs);
     const deadline = Date.now() + this.options.fetchTimeoutMs;
     let url = request.url;
@@ -508,7 +536,7 @@ export class SourceSession {
       if (detectChallenge(this.source, inspected, url)) return { challenge: true };
       if (!textual(type)) throw new GatewayError("UPSTREAM_INVALID");
       return {
-        reply: {
+        value: {
           status: response.status,
           url: url.href,
           headers: { "content-type": contentType || "text/html" },

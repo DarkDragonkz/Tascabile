@@ -7,7 +7,7 @@ import type { CheerioAPI } from "cheerio";
 
 // de.niadd.com is left out: its images redirect to wie.mangadogs.com, which no longer
 // resolves, so no chapter can be read there. en/es are left out because their chapter
-// links go through ad redirectors (see AGENTS.md).
+// links go through ad redirectors (see docs/CRONOLOGIA.md).
 export const NIADD_LANGUAGES = {
   it: { baseUrl: "https://it.niadd.com", langCode: "it", label: "Italiano 🇮🇹" },
   br: { baseUrl: "https://br.niadd.com", langCode: "pt-br", label: "Português (BR) 🇧🇷" },
@@ -151,7 +151,7 @@ export function parseMangaList(html: string, baseUrl: string, now = Date.now()):
     cards.push({
       mangaId,
       title,
-      imageUrl: normalizeUrl(unit.find(".manga-img img").first().attr("src") ?? "", baseUrl),
+      imageUrl: normalizeImageUrl(unit.find(".manga-img img").first().attr("src") ?? "", baseUrl),
       latestChapterId: chapterIdFromHref(chapterLink.attr("href")) || undefined,
       latestChapterTitle: cleanText(chapterLink.text()) || undefined,
       updatedAt: parseDate(unit.find(".manga-latest-time").first().text(), now),
@@ -206,7 +206,7 @@ export function parseMangaDetails(
       cleanText($(".book-headline-name").first().text()) ||
       cleanText($("meta[property='og:title']").attr("content")).replace(/\s+Details\b.*$/u, ""),
     secondaryTitles: cleanText(alternativeCell.text()).split(";").map(cleanText).filter(Boolean),
-    imageUrl: normalizeUrl(
+    imageUrl: normalizeImageUrl(
       $(".bookside-img img").first().attr("src") ??
         $("meta[property='og:image']").attr("content") ??
         "",
@@ -296,7 +296,7 @@ export function parseReaderPage(html: string, baseUrl: string): NiaddReaderPage 
     images: dedupeImages(
       $("div.pic_box img.manga_pic")
         .toArray()
-        .map((element) => normalizeUrl(getImageUrl($, element), baseUrl)),
+        .map((element) => normalizeImageUrl(getImageUrl($, element), baseUrl)),
     ),
     pageUrls: dedupeStrings(
       $("select.sl-page option")
@@ -339,10 +339,15 @@ function getImageUrl($: CheerioAPI, element: Parameters<CheerioAPI>[0]): string 
   return image.attr("data-original") || image.attr("data-src") || image.attr("src") || "";
 }
 
+/** Placeholder images are recognised by file name: a series slug may contain "blank". */
+function normalizeImageUrl(value: string, baseUrl: string): string {
+  const url = normalizeUrl(value, baseUrl);
+  return /\/(?:def_logo|placeholder|blank)\.[a-z]+(?:[?#]|$)/iu.test(url) ? "" : url;
+}
+
 export function normalizeUrl(value: string, baseUrl: string): string {
   const trimmed = decodeHtmlEntities(value).trim();
-  if (!trimmed || trimmed.startsWith("data:") || /def_logo|placeholder|blank/iu.test(trimmed))
-    return "";
+  if (!trimmed || trimmed.startsWith("data:")) return "";
   if (trimmed.startsWith("//")) return `https:${trimmed}`;
   if (trimmed.startsWith("http://")) return trimmed.replace(/^http:/u, "https:");
   if (trimmed.startsWith("https://")) return trimmed;

@@ -17,6 +17,8 @@ const fixture = (name) => readFile(`fixtures/readcomicsonline/${name}-2026-10.ht
 const requests = [];
 // When set, every request answers with this status and an error page.
 let failWith;
+// When set, every request answers 200 with this body.
+let answerWith;
 let source;
 if (synced) {
   await mkdir("node_modules/.cache", { recursive: true });
@@ -52,6 +54,13 @@ if (synced) {
         );
         return [
           { status: failWith, headers: { "content-type": "text/html" }, url: request.url },
+          page.buffer,
+        ];
+      }
+      if (answerWith !== undefined) {
+        const page = new TextEncoder().encode(answerWith);
+        return [
+          { status: 200, headers: { "content-type": "text/html" }, url: request.url },
           page.buffer,
         ];
       }
@@ -180,4 +189,21 @@ await rcoTest("reader lists every page in order from the CDN", async () => {
   assert.ok(
     details.pages.every((url) => url.startsWith(`${CDN}/absolute-batman-2024/chapters/1/`)),
   );
+});
+
+await rcoTest("an unrecognised answer is an error, not an empty series or chapter", async () => {
+  const sourceManga = { mangaId: "/comic/absolute-batman-2024" };
+  try {
+    answerWith = "<html><title>Maintenance</title></html>";
+    await assert.rejects(source.getChapters(sourceManga), /series page not recognised/u);
+    await assert.rejects(
+      source.getChapterDetails({ chapterId: "/comic/absolute-batman-2024/1", sourceManga }),
+      /no pages found/u,
+    );
+    // A real series page without issues yet is a valid empty list.
+    answerWith = '<html><h1 class="text-2xl">New Series (2026-)</h1></html>';
+    assert.deepEqual(await source.getChapters(sourceManga), []);
+  } finally {
+    answerWith = undefined;
+  }
 });

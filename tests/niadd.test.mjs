@@ -111,6 +111,22 @@ await test("Italian reader returns only pic_box images, in order, across -10-N p
   assert.equal(niadd.dedupeImages([...first.images, ...second.images]).length, 17);
 });
 
+await test('a slug containing "blank" keeps its reader pages; placeholder images are dropped', () => {
+  const page = (n) => `/chapter/Blank_Space_1/986254-10-${n}.html`;
+  const { images, pageUrls } = niadd.parseReaderPage(
+    `<select class="sl-page">${[1, 2, 3].map((n) => `<option value="${page(n)}">${n}</option>`).join("")}</select>
+     <div class="pic_box"><img class="manga_pic" src="https://img.example.test/Blank_Space/1.jpg">
+     <img class="manga_pic" src="/files/images/def_logo.svg">
+     <img class="manga_pic" src="/files/images/blank.gif?v=2"></div>`,
+    IT,
+  );
+  assert.deepEqual(
+    pageUrls,
+    [1, 2, 3].map((n) => IT + page(n)),
+  );
+  assert.deepEqual(images, ["https://img.example.test/Blank_Space/1.jpg"]);
+});
+
 // Expected values come from the captured pages (fixtures/niadd/<lang>/).
 const LANGUAGES = {
   br: {
