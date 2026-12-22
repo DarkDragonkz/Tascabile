@@ -38,8 +38,8 @@ Il push pubblica le estensioni, **non** aggiorna il server del Network Gateway: 
 | Fonte | Codice | Note |
 | --- | --- | --- |
 | **MangaWorld** | `src/MangaWorld/` + `src/generic/` | Manga IT. Pagine HTML del sito rifatto a dicembre 2026 (`mangaworld.me`). |
-| **GTOTheGreatSite, HastaTeam, HastaTeamDDT, LupiTeam, PhoenixScans, TuttoAnimeManga** | `src/<Nome>/` + `src/FansubGeneric/` | Fansub IT. Motore e versione condivisi (`basePbConfig.ts`); Home, impostazioni e filtri **indipendenti**. |
-| **ShinobiScans, AnimeShinigami** | `src/<Nome>/` + `src/MadaraGeneric/` | Fansub IT su WordPress Madara: solo configurazione. |
+| **GTOTheGreatSite, HastaTeam, HastaTeamDDT, LupiTeam, PhoenixScans, TuttoAnimeManga** | `src/<Nome>/` + `src/FansubGeneric/` | Fansub IT. Motore e versione condivisi (`basePbConfig.ts`); Home, impostazioni e filtri **indipendenti**, descritti nella configurazione di ogni `main.ts`. |
+| **ShinobiScans, AnimeShinigami** | `src/<Nome>/` + `src/MadaraGeneric/` | Fansub IT su WordPress Madara: solo configurazione. Shinobi blocca per 24 ore chi fa troppe richieste (cronologia, punto 29). |
 | **JuinJutsu** | `src/JuinJutsu/` | Fansub IT, API FoOlSlide. Ricerca locale sul catalogo. Network Gateway opzionale. |
 | **Batcave** | generata | Comics EN. Network Gateway opzionale. |
 | **ReadComicsOnline** | generata | Comics EN. **Non è `ReadComicOnline`.** |
@@ -68,7 +68,7 @@ Già esclusi, da non riproporre senza un cambiamento verificato: MangaDex, Manga
 - `src/generic/` è il motore di **MangaWorld**, non un livello universale.
 - `server/network-gateway/`: server Node 24 opzionale, a uso personale. Contratto e sicurezza in [docs/NETWORK_GATEWAY.md](docs/NETWORK_GATEWAY.md), collaudo in [docs/NETWORK_GATEWAY_TESTING.md](docs/NETWORK_GATEWAY_TESTING.md).
 - `tests/` e `fixtures/`: test offline e pagine catturate. `tests/runtime.test.mjs` esegue le estensioni nel runtime ufficiale: usarlo per interceptor, limitatori, cookie e Cloudflare.
-- **Comics generati:** `src/Batcave/`, `src/ReadComicsOnline/` e `src/utils/mmrcms/` sono creati da `npm run sync:comics` a partire da `Nicartjay/PaperbackExt`, bloccato al commit `a6ef7b8f4f96b37327ab27429fdea7f9e5d8a658`, ed esclusi da Git. Le modifiche, versioni comprese, vanno fatte **negli script** (`scripts/customize-comic-readers.mjs`, `scripts/finalize-comic-readers.mjs`): quelle ai file generati si perdono.
+- **Comics generati:** `src/Batcave/`, `src/ReadComicsOnline/` e `src/utils/mmrcms/` sono creati da `npm run sync:comics` a partire da `Nicartjay/PaperbackExt`, bloccato al commit `a6ef7b8f4f96b37327ab27429fdea7f9e5d8a658`, ed esclusi da Git. Le modifiche, versioni comprese, vanno fatte in `scripts/`: i file scritti da noi (moduli, impostazioni, icona) sono in `scripts/comics/`, le correzioni al codice di upstream in `scripts/finalize-comic-readers.mjs`. Quelle ai file generati si perdono.
 - `_reference_repos/`: materiale di studio locale, mai committato né importato. Vedi [docs/RIFERIMENTI_UPSTREAM.md](docs/RIFERIMENTI_UPSTREAM.md).
 
 ## 5. Regole tecniche

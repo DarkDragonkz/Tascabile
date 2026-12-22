@@ -110,13 +110,26 @@ await test("Shinobi details: title, original cover, people, genres, status and y
   assert.equal(details.adult, false);
 });
 
-await test("AnimeShinigami details: title outside .post-title and synopsis from meta", async () => {
+await test("AnimeShinigami details: title outside .post-title and the full synopsis", async () => {
   const details = madara.parseMangaDetails(await fixture("animeshinigami", "manga"));
   assert.equal(details.title, "Nano Machine");
-  assert.match(details.synopsis, /^Dopo essere stato disprezzato/u);
+  // The page's meta description stops at "…discendente dal".
+  assert.match(
+    details.synopsis,
+    /^Dopo essere stato disprezzato[^]+marziale è appena iniziata\.$/u,
+  );
   assert.equal(details.type, "Manhwa");
   assert.equal(details.status, "In corso");
   assert.equal(details.genres.length, 6);
+});
+
+await test("the title badge is a type only when it names one", () => {
+  const type = (badge) =>
+    madara.parseMangaDetails(
+      `<div class="post-title"><span class="manga-title-badges">${badge}</span><h1>Serie</h1></div>`,
+    ).type;
+  assert.equal(type("Manhua"), "Manhua");
+  for (const badge of ["NEW", "HOT", "Droppato", "18+", ""]) assert.equal(type(badge), undefined);
 });
 
 await test("chapters keep site order with IDs, numbers, volumes and every date format", async () => {

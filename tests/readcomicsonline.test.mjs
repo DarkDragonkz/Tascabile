@@ -166,6 +166,7 @@ await rcoTest("chapters: issue numbers from the slug, annuals and specials at 0"
 for (const status of [403, 429, 503]) {
   await rcoTest(`HTTP ${status} is an error, not an empty list or a blank series`, async () => {
     failWith = status;
+    source.clearNetworkCache();
     try {
       await assert.rejects(source.getSearchResults({ title: "batman" }, undefined), {
         message: new RegExp(`HTTP ${status}`, "u"),
@@ -195,6 +196,7 @@ await rcoTest("an unrecognised answer is an error, not an empty series or chapte
   const sourceManga = { mangaId: "/comic/absolute-batman-2024" };
   try {
     answerWith = "<html><title>Maintenance</title></html>";
+    source.clearNetworkCache();
     await assert.rejects(source.getChapters(sourceManga), /series page not recognised/u);
     await assert.rejects(
       source.getChapterDetails({ chapterId: "/comic/absolute-batman-2024/1", sourceManga }),
@@ -203,6 +205,33 @@ await rcoTest("an unrecognised answer is an error, not an empty series or chapte
     // A real series page without issues yet is a valid empty list.
     answerWith = '<html><h1 class="text-2xl">New Series (2026-)</h1></html>';
     assert.deepEqual(await source.getChapters(sourceManga), []);
+  } finally {
+    answerWith = undefined;
+    source.clearNetworkCache();
+  }
+});
+
+await rcoTest("details and chapters share one request; an error page is never kept", async () => {
+  const mangaId = "/comic/absolute-batman-2024";
+  source.clearNetworkCache();
+  answerWith = "<html><title>Maintenance</title></html>";
+  await assert.rejects(source.getMangaDetails(mangaId), /series page not recognised/u);
+  answerWith = undefined;
+  requests.length = 0;
+  await source.getMangaDetails(mangaId);
+  assert.ok((await source.getChapters({ mangaId })).length > 0);
+  assert.equal(requests.length, 1);
+});
+
+await rcoTest("a Home page without its cards is an error, not an empty section", async () => {
+  answerWith = "<html><title>Maintenance</title></html>";
+  try {
+    for (const id of ["latest_section", "popular_section"]) {
+      await assert.rejects(
+        source.getDiscoverSectionItems({ id }, undefined),
+        /Home not recognised/u,
+      );
+    }
   } finally {
     answerWith = undefined;
   }

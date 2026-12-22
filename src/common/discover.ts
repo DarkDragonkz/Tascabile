@@ -5,7 +5,6 @@ type InfoItem = InfoItems[number];
 
 /** SF Symbols used by the featured carousel badges. */
 export const INFO_SYMBOLS = {
-  chapter: "book.fill",
   date: "clock",
   type: "books.vertical.fill",
   status: "flag.fill",

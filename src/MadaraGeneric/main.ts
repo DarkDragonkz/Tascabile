@@ -177,9 +177,11 @@ export class MadaraExtension
 
   constructor(private readonly config: MadaraConfig) {
     this.requestManager = new MadaraInterceptor(`${config.key}-main`, config.baseUrl);
+    // The Home's three lists go out together, then one request per second on average:
+    // Shinobi Scans locks an address out for 24 hours when it asks for too many pages.
     this.rateLimiter = new BasicRateLimiter(`${config.key}-rate`, {
       numberOfRequests: 3,
-      bufferInterval: 1,
+      bufferInterval: 3,
       ignoreImages: true,
     });
   }
@@ -413,9 +415,11 @@ export class MadaraExtension
         method: "POST",
         headers: { "x-requested-with": "XMLHttpRequest" },
       });
+      const body = Application.arrayBufferToUTF8String(data);
+      this.checkAccess(response.status, body);
       // Thrown so that the failure is not cached; getChapters tries the series page first.
       if (response.status >= 400) throw new ChapterListError(this.config.name, response.status);
-      return Application.arrayBufferToUTF8String(data);
+      return body;
     });
   }
 
@@ -425,8 +429,19 @@ export class MadaraExtension
       const [response, data] = await Application.scheduleRequest({ url, method: "GET" });
       if (response.status === 404 && emptyOnNotFound) return "";
       if (response.status === 404) throw new Error(`${this.config.name}: contenuto non trovato.`);
+      const body = Application.arrayBufferToUTF8String(data);
+      this.checkAccess(response.status, body);
       if (response.status >= 400) throw new Error(`${this.config.name} HTTP ${response.status}`);
-      return Application.arrayBufferToUTF8String(data);
+      return body;
     });
+  }
+
+  /** Wordfence, the sites' firewall, explains itself only in the page it answers with. */
+  private checkAccess(status: number, body: string): void {
+    if (status === 429 || (status >= 400 && /wordfence/iu.test(body))) {
+      throw new Error(
+        `${this.config.name} ha bloccato temporaneamente la tua connessione. Riprova più tardi.`,
+      );
+    }
   }
 }

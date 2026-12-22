@@ -49,7 +49,8 @@ import {
 } from "./parsers";
 
 const HIDE_ADULT_KEY = "juinjutsu.hideAdult";
-// The catalogue is ~120 series over a handful of API pages; stop well past that.
+// The API's largest page: the catalogue (~120 series) takes two requests.
+const CATALOG_PAGE_SIZE = 100;
 const MAX_CATALOG_PAGES = 20;
 
 function hideAdult(): boolean {
@@ -305,32 +306,34 @@ class JuinJutsuExtension
   private async loadCatalog(): Promise<JuinComic[]> {
     const comics = await this.gateway.load(
       (request) =>
-        this.loadCatalogPages(
-          async (page) => parseGatewayCatalog(await request(`/v1/juinjutsu/catalog?page=${page}`)),
-          true,
+        // The gateway has pages of its own size and ends with an empty one.
+        this.loadCatalogPages(1, async (page) =>
+          parseGatewayCatalog(await request(`/v1/juinjutsu/catalog?page=${page}`)),
         ),
       () =>
-        this.loadCatalogPages(async (page) =>
-          parseComicList(await this.fetchText(`${API_URL}/comics/page/${page}`, 1_800, true)),
-        ),
+        this.loadCatalogPages(CATALOG_PAGE_SIZE, async (page) => {
+          const url = `${API_URL}/comics/per_page/${CATALOG_PAGE_SIZE}/page/${page}`;
+          // The API answers 404 past the last page, but the first one always exists.
+          return parseComicList(await this.fetchText(url, 1_800, page > 1));
+        }),
     );
     return comics
       .filter((comic) => !(hideAdult() && comic.adult))
       .sort((a, b) => a.title.localeCompare(b.title, "it"));
   }
 
+  /** Loads pages in order until one has fewer than `fullPage` series. */
   private async loadCatalogPages(
+    fullPage: number,
     loadPage: (page: number) => Promise<JuinComic[]>,
-    requireEnd = false,
   ): Promise<JuinComic[]> {
     const comics: JuinComic[] = [];
     for (let page = 1; page <= MAX_CATALOG_PAGES; page++) {
       const batch = await loadPage(page);
-      if (batch.length === 0) return comics;
       comics.push(...batch);
+      if (batch.length < fullPage) return comics;
     }
-    if (requireEnd) throw new Error("Juin Jutsu: catalogo del gateway incompleto.");
-    return comics;
+    throw new Error("Juin Jutsu: catalogo incompleto.");
   }
 
   private fetchComic(mangaId: string): Promise<string> {

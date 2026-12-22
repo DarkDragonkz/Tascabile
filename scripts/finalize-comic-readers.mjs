@@ -1,3 +1,6 @@
+// Second half of `npm run sync:comics`: Tascabile's own files and fixes over the upstream
+// sources downloaded by sync-comic-readers.mjs. Every patch names the code it expects and
+// stops the build when upstream changes it.
 import { copyFile, readFile, writeFile } from "node:fs/promises";
 
 async function patchExact(path, label, target, replacement) {
@@ -16,450 +19,165 @@ async function patchRegex(path, label, pattern, replacement) {
   await writeFile(path, source.replace(pattern, replacement));
 }
 
-const BATCAVE_FORMS = `import {
-  AdvancedSearchForm,
-  InputRow,
-  Section,
-  SelectRow,
-  type JSONObject,
-} from "@paperback/types";
+const BATCAVE = "src/Batcave/main.ts";
+const MMRCMS = "src/utils/mmrcms/template.ts";
 
-export interface BatCaveSearchMeta extends JSONObject {
-  sort: string[];
-  direction: string[];
-  yearFrom: string;
-  yearTo: string;
+// Written for Tascabile, not patched. RCO's upstream icon is the generic MMRCMS "CMS" one.
+for (const [from, to] of [
+  ["Batcave/forms.ts", "Batcave/forms.ts"],
+  ["Batcave/settings.ts", "Batcave/settings.ts"],
+  ["ReadComicsOnline/main.ts", "ReadComicsOnline/main.ts"],
+  ["ReadComicsOnline/settings.ts", "ReadComicsOnline/settings.ts"],
+  ["ReadComicsOnline/icon.png", "ReadComicsOnline/static/icon.png"],
+  ["mmrcms/settings.ts", "utils/mmrcms/settings.ts"],
+]) {
+  await copyFile(`scripts/comics/${from}`, `src/${to}`);
 }
 
-const SORT_OPTIONS = [
-  { id: "", title: "Default" },
-  { id: "editdate", title: "Last updated" },
-  { id: "date", title: "Publication date" },
-  { id: "rating", title: "Rating" },
-  { id: "news_read", title: "Most read" },
-  { id: "comm_num", title: "Most commented" },
-  { id: "title", title: "Title" },
-];
+// ---------------------------------------------------------------- Versions, descriptions, badges
 
-const DIRECTION_OPTIONS = [
-  { id: "desc", title: "Descending" },
-  { id: "asc", title: "Ascending" },
-];
+// Same labels and colours as BADGES.comics and BADGES.english in src/common/badges.ts.
+const COMICS_BADGES = `  badges: [
+    { label: "Comics", textColor: "#ffffff", backgroundColor: "#263238" },
+    { label: "EN 🇬🇧", textColor: "#ffffff", backgroundColor: "#012169" },
+  ],`;
 
-export class BatCaveSearchForm extends AdvancedSearchForm {
-  private sort: string[];
-  private direction: string[];
-  private yearFrom: string;
-  private yearTo: string;
+await patchExact(
+  "src/Batcave/pbconfig.ts",
+  "BatCave settings capability",
+  "    SourceIntents.CLOUDFLARE_BYPASS_PROVIDING,",
+  "    SourceIntents.CLOUDFLARE_BYPASS_PROVIDING,\n    SourceIntents.SETTINGS_FORM_PROVIDING,",
+);
+await patchExact(
+  "src/Batcave/pbconfig.ts",
+  "BatCave version",
+  '  version: "1.4.12.1",',
+  '  version: "1.4.12.12",',
+);
+await patchExact(
+  "src/Batcave/pbconfig.ts",
+  "BatCave description",
+  '  description:\n    "BatCave - custom source (batcave.biz). Converted from keiyoushi.",',
+  '  description:\n    "English comics from BatCave with a dedicated Home, advanced search and a persistent Cloudflare session.",',
+);
+await patchExact("src/Batcave/pbconfig.ts", "BatCave badges", "  badges: [],", COMICS_BADGES);
 
-  constructor(initialMeta?: BatCaveSearchMeta) {
-    super();
-    this.sort = initialMeta?.sort ?? [];
-    this.direction = initialMeta?.direction ?? ["desc"];
-    this.yearFrom = initialMeta?.yearFrom ?? "";
-    this.yearTo = initialMeta?.yearTo ?? "";
+await patchExact(
+  "src/ReadComicsOnline/pbconfig.ts",
+  "Read Comics Online version",
+  '  version: "1.4.15.2",',
+  '  version: "1.4.15.11",',
+);
+await patchExact(
+  "src/ReadComicsOnline/pbconfig.ts",
+  "Read Comics Online description",
+  '  description: "Read Comics Online - MMRCMS source (readcomicsonline.ru). Converted from keiyoushi.",',
+  '  description:\n    "English comics from Read Comics Online with a dedicated Home, sortable browsing and a persistent Cloudflare session.",',
+);
+await patchRegex(
+  "src/ReadComicsOnline/pbconfig.ts",
+  "Read Comics Online badges",
+  /  badges: \[[\s\S]*?\n  \],\n  developers:/u,
+  `${COMICS_BADGES}\n  developers:`,
+);
+
+// ---------------------------------------------------------------- BatCave Home and settings
+
+await patchExact(
+  BATCAVE,
+  "BatCave settings import",
+  'import { BatCaveSearchForm, BatCaveSearchMeta } from "./forms";',
+  'import { BatCaveSearchForm, BatCaveSearchMeta } from "./forms";\nimport { BatCaveSettingsForm } from "./settings";',
+);
+await patchExact(
+  BATCAVE,
+  "BatCave settings provider",
+  `  async initialise(): Promise<void> {
+    this.requestManager.registerInterceptor();
+    this.cookieStorageInterceptor.registerInterceptor();
+    this.globalRateLimiter.registerInterceptor();
+  }
+`,
+  `  async initialise(): Promise<void> {
+    this.requestManager.registerInterceptor();
+    this.cookieStorageInterceptor.registerInterceptor();
+    this.globalRateLimiter.registerInterceptor();
   }
 
-  async updateSort(value: string[]): Promise<void> {
-    this.sort = value;
-    this.reloadForm();
+  async getSettingsForm() {
+    return new BatCaveSettingsForm();
   }
-
-  async updateDirection(value: string[]): Promise<void> {
-    this.direction = value;
-    this.reloadForm();
-  }
-
-  async updateYearFrom(value: string): Promise<void> {
-    this.yearFrom = value;
-    this.reloadForm();
-  }
-
-  async updateYearTo(value: string): Promise<void> {
-    this.yearTo = value;
-    this.reloadForm();
-  }
-
-  getSearchQueryMetadata(): JSONObject {
-    return {
-      searchMeta: {
-        sort: this.sort,
-        direction: this.direction,
-        yearFrom: this.yearFrom,
-        yearTo: this.yearTo,
-      } satisfies BatCaveSearchMeta,
-    };
-  }
-
-  override getSections() {
+`,
+);
+await patchExact(
+  BATCAVE,
+  "BatCave dedicated discover UI",
+  `  async getDiscoverSections(): Promise<DiscoverSection[]> {
+    await this.ensureCloudflareSession();
     return [
-      Section(
-        {
-          id: "batcave_order",
-          footer: "Browse BatCave's large comics archive without entering a title.",
-        },
-        [
-          SelectRow("sort", {
-            title: "Sort by",
-            value: this.sort,
-            options: SORT_OPTIONS,
-            minItemCount: 0,
-            maxItemCount: 1,
-            onValueChange: Application.Selector(this as BatCaveSearchForm, "updateSort"),
-          }),
-          SelectRow("direction", {
-            title: "Direction",
-            value: this.direction,
-            options: DIRECTION_OPTIONS,
-            minItemCount: 1,
-            maxItemCount: 1,
-            onValueChange: Application.Selector(this as BatCaveSearchForm, "updateDirection"),
-          }),
-        ],
-      ),
-      Section(
-        {
-          id: "batcave_year",
-          footer: "Limit archive browsing to a publication-year range.",
-        },
-        [
-          InputRow("year_from", {
-            title: "Year from",
-            value: this.yearFrom,
-            onValueChange: Application.Selector(this as BatCaveSearchForm, "updateYearFrom"),
-          }),
-          InputRow("year_to", {
-            title: "Year to",
-            value: this.yearTo,
-            onValueChange: Application.Selector(this as BatCaveSearchForm, "updateYearTo"),
-          }),
-        ],
-      ),
-    ];
-  }
-}
-`;
-
-const BATCAVE_SETTINGS = `import { ButtonRow, Form, LabelRow, Section, ToggleRow } from "@paperback/types";
-
-import type { SourceGateway } from "../common/networkGateway";
-import { NetworkGatewayControls } from "../common/networkGatewayForm";
-
-const LATEST_KEY = "batcave.ui.latest";
-const TOP_RATED_KEY = "batcave.ui.topRated";
-const MOST_READ_KEY = "batcave.ui.mostRead";
-const RECENTLY_ADDED_KEY = "batcave.ui.recentlyAdded";
-
-function readBool(key: string, fallback: boolean): boolean {
-  const value = Application.getState(key);
-  return typeof value === "boolean" ? value : fallback;
-}
-
-export class BatCaveSettingsForm extends Form {
-  private readonly gatewayControls: NetworkGatewayControls;
-
-  constructor(gateway: SourceGateway) {
-    super();
-    this.gatewayControls = new NetworkGatewayControls(
-      gateway,
-      () => {
-        Application.invalidateDiscoverSections();
-        this.reloadForm();
+      {
+        id: "popular",
+        title: "Popular",
+        type: DiscoverSectionType.featured,
       },
-      () => this.reloadForm(),
-    );
-  }
-
-  private update(key: string, value: boolean): void {
-    Application.setState(value, key);
-    Application.invalidateDiscoverSections();
-    this.reloadForm();
-  }
-
-  async updateLatest(value: boolean): Promise<void> {
-    this.update(LATEST_KEY, value);
-  }
-
-  async updateTopRated(value: boolean): Promise<void> {
-    this.update(TOP_RATED_KEY, value);
-  }
-
-  async updateMostRead(value: boolean): Promise<void> {
-    this.update(MOST_READ_KEY, value);
-  }
-
-  async updateRecentlyAdded(value: boolean): Promise<void> {
-    this.update(RECENTLY_ADDED_KEY, value);
-  }
-
-  async resetHome(): Promise<void> {
-    Application.setState(true, LATEST_KEY);
-    Application.setState(true, TOP_RATED_KEY);
-    Application.setState(true, MOST_READ_KEY);
-    Application.setState(true, RECENTLY_ADDED_KEY);
-    Application.invalidateDiscoverSections();
-    this.reloadForm();
-  }
-
-  override getSections() {
-    return [
-      Section(
-        {
-          id: "batcave_home",
-          footer: "Choose the BatCave sections you want on the source Home screen.",
-        },
-        [
-          LabelRow("profile", {
-            title: "Source profile",
-            value: "US comics · large archive · frequent updates",
-          }),
-          ToggleRow("latest", {
-            title: "Latest Updates",
-            subtitle: "Recently updated comics",
-            value: readBool(LATEST_KEY, true),
-            onValueChange: Application.Selector(this as BatCaveSettingsForm, "updateLatest"),
-          }),
-          ToggleRow("top_rated", {
-            title: "Top Rated",
-            value: readBool(TOP_RATED_KEY, true),
-            onValueChange: Application.Selector(this as BatCaveSettingsForm, "updateTopRated"),
-          }),
-          ToggleRow("most_read", {
-            title: "Most Read",
-            value: readBool(MOST_READ_KEY, true),
-            onValueChange: Application.Selector(this as BatCaveSettingsForm, "updateMostRead"),
-          }),
-          ToggleRow("recently_added", {
-            title: "Recently Added",
-            value: readBool(RECENTLY_ADDED_KEY, true),
-            onValueChange: Application.Selector(this as BatCaveSettingsForm, "updateRecentlyAdded"),
-          }),
-          ButtonRow("reset_home", {
-            title: "Reset BatCave Home",
-            onSelect: Application.Selector(this as BatCaveSettingsForm, "resetHome"),
-          }),
-        ],
-      ),
-      Section(
-        {
-          id: "batcave_network",
-          footer: "Latest Updates covers use an HTTPS relay to prevent insecure redirects. Chapter pages use direct URLs for fast loading.",
-        },
-        [
-          LabelRow("cloudflare", {
-            title: "Cloudflare",
-            value: "Up-front verification · persistent session",
-          }),
-          LabelRow("ats", {
-            title: "Image transport",
-            value: "Latest covers protected · chapter pages direct",
-          }),
-        ],
-      ),
-      this.gatewayControls.section(),
+      {
+        id: "latest",
+        title: "Latest Updates",
+        type: DiscoverSectionType.simpleCarousel,
+      },
     ];
-  }
-}
-`;
-
-const READ_COMICS_SETTINGS = `import { ButtonRow, Form, InputRow, LabelRow, Section, ToggleRow } from "@paperback/types";
-
-const BASE_URL_KEY = "mmrcms.baseUrlOverride.Read Comics Online";
-const DEFAULT_BASE_URL = "https://readcomicsonline.ru";
-const LATEST_KEY = "readComicsOnline.ui.latest";
-const POPULAR_KEY = "readComicsOnline.ui.popular";
-
-function readBool(key: string, fallback: boolean): boolean {
-  const value = Application.getState(key);
-  return typeof value === "boolean" ? value : fallback;
-}
-
-function currentOverride(): string {
-  const value = Application.getState(BASE_URL_KEY);
-  return typeof value === "string" ? value : "";
-}
-
-export class ReadComicsOnlineSettingsForm extends Form {
-  private override = currentOverride();
-
-  async updateLatest(value: boolean): Promise<void> {
-    Application.setState(value, LATEST_KEY);
-    Application.invalidateDiscoverSections();
-    this.reloadForm();
+  }`,
+  `  private sectionEnabled(key: string): boolean {
+    const value = Application.getState(key);
+    return typeof value === "boolean" ? value : true;
   }
 
-  async updatePopular(value: boolean): Promise<void> {
-    Application.setState(value, POPULAR_KEY);
-    Application.invalidateDiscoverSections();
-    this.reloadForm();
-  }
-
-  async updateOverride(value: string): Promise<void> {
-    this.override = value;
-    const normalized = value.trim().replace(/\/+$/, "").replace(/^http:\/\//u, "https://");
-    Application.setState(normalized, BASE_URL_KEY);
-    this.reloadForm();
-  }
-
-  async resetOverride(): Promise<void> {
-    this.override = "";
-    Application.setState("", BASE_URL_KEY);
-    this.reloadForm();
-  }
-
-  async resetHome(): Promise<void> {
-    Application.setState(true, LATEST_KEY);
-    Application.setState(true, POPULAR_KEY);
-    Application.invalidateDiscoverSections();
-    this.reloadForm();
-  }
-
-  override getSections() {
-    const effective = this.override.trim().length > 0 ? this.override.trim() : DEFAULT_BASE_URL;
-    return [
-      Section(
-        {
-          id: "rco_home",
-          footer: "A compact Home focused on fresh releases and popular comics.",
-        },
-        [
-          LabelRow("profile", { title: "Source profile", value: "English comics · MMRCMS reader" }),
-          ToggleRow("latest", {
-            title: "Latest Releases",
-            value: readBool(LATEST_KEY, true),
-            onValueChange: Application.Selector(this as ReadComicsOnlineSettingsForm, "updateLatest"),
-          }),
-          ToggleRow("popular", {
-            title: "Most Viewed",
-            value: readBool(POPULAR_KEY, true),
-            onValueChange: Application.Selector(this as ReadComicsOnlineSettingsForm, "updatePopular"),
-          }),
-          ButtonRow("reset_home", {
-            title: "Reset Home",
-            onSelect: Application.Selector(this as ReadComicsOnlineSettingsForm, "resetHome"),
-          }),
-        ],
-      ),
-      Section(
-        {
-          id: "rco_connection",
-          footer: "Only change the domain if the site moves. HTTP overrides are automatically upgraded to HTTPS.",
-        },
-        [
-          InputRow("base_url", {
-            title: "Custom domain",
-            value: this.override,
-            onValueChange: Application.Selector(this as ReadComicsOnlineSettingsForm, "updateOverride"),
-          }),
-          LabelRow("effective", { title: "Current domain", value: effective }),
-          LabelRow("cloudflare", {
-            title: "Cloudflare",
-            value: "Persistent session · deduplicated challenge",
-          }),
-          ButtonRow("reset_url", {
-            title: "Reset default domain",
-            onSelect: Application.Selector(this as ReadComicsOnlineSettingsForm, "resetOverride"),
-          }),
-        ],
-      ),
-    ];
-  }
-}
-`;
-
-const READ_COMICS_MAIN = `import {
-  ContentRating,
-  DiscoverSectionType,
-  type DiscoverSection,
-  type Form,
-  type SortingOption,
-} from "@paperback/types";
-import { MMRCMSExtension } from "../utils/mmrcms/template";
-import { ReadComicsOnlineSettingsForm } from "./settings";
-
-const LATEST_KEY = "readComicsOnline.ui.latest";
-const POPULAR_KEY = "readComicsOnline.ui.popular";
-
-function readBool(key: string, fallback: boolean): boolean {
-  const value = Application.getState(key);
-  return typeof value === "boolean" ? value : fallback;
-}
-
-class ReadComicsOnlineExtension extends MMRCMSExtension {
-  constructor() {
-    super({
-      name: "Read Comics Online",
-      baseUrl: "https://readcomicsonline.ru",
-      itemPath: "comic",
-      contentRating: ContentRating.EVERYONE,
-      langCode: "🇬🇧",
-    });
-  }
-
-  override async getSettingsForm(): Promise<Form> {
-    return new ReadComicsOnlineSettingsForm();
-  }
-
-  override async getDiscoverSections(): Promise<DiscoverSection[]> {
+  async getDiscoverSections(): Promise<DiscoverSection[]> {
+    await this.ensureCloudflareSession();
     const sections: DiscoverSection[] = [];
-    if (readBool(LATEST_KEY, true)) {
+    if (this.sectionEnabled("batcave.ui.latest")) {
       sections.push({
-        id: "latest_section",
-        title: "Latest Releases",
+        id: "latest",
+        title: "Latest Updates",
         type: DiscoverSectionType.simpleCarousel,
       });
     }
-    if (readBool(POPULAR_KEY, true)) {
+    if (this.sectionEnabled("batcave.ui.topRated")) {
       sections.push({
-        id: "popular_section",
-        title: "Most Viewed",
+        id: "top_rated",
+        title: "Top Rated",
         type: DiscoverSectionType.featured,
       });
     }
+    if (this.sectionEnabled("batcave.ui.mostRead")) {
+      sections.push({
+        id: "most_read",
+        title: "Most Read",
+        type: DiscoverSectionType.simpleCarousel,
+      });
+    }
+    if (this.sectionEnabled("batcave.ui.recentlyAdded")) {
+      sections.push({
+        id: "recently_added",
+        title: "Recently Added",
+        type: DiscoverSectionType.simpleCarousel,
+      });
+    }
     return sections;
-  }
-
-  override async getSortingOptions(): Promise<SortingOption[]> {
-    return [
-      { id: "latest", label: "Latest" },
-      { id: "views", label: "Most Viewed" },
-    ];
-  }
-}
-
-export const ReadComicsOnline = new ReadComicsOnlineExtension();
-`;
-
-await writeFile("src/Batcave/forms.ts", BATCAVE_FORMS);
-await writeFile("src/Batcave/settings.ts", BATCAVE_SETTINGS);
-await writeFile("src/ReadComicsOnline/main.ts", READ_COMICS_MAIN);
-await writeFile("src/ReadComicsOnline/settings.ts", READ_COMICS_SETTINGS);
-
-await patchExact(
-  "src/Batcave/main.ts",
-  "BatCave English discover labels",
-  `        title: "Ultime uscite",
-        type: DiscoverSectionType.simpleCarousel,`,
-  `        title: "Latest Updates",
-        type: DiscoverSectionType.simpleCarousel,`,
+  }`,
 );
 await patchExact(
-  "src/Batcave/main.ts",
-  "BatCave English top-rated label",
-  '        title: "Più apprezzati",',
-  '        title: "Top Rated",',
-);
-await patchExact(
-  "src/Batcave/main.ts",
-  "BatCave English most-read label",
-  '        title: "Più letti",',
-  '        title: "Most Read",',
-);
-await patchExact(
-  "src/Batcave/main.ts",
-  "BatCave English recently-added label",
-  '        title: "Aggiunti di recente",',
-  '        title: "Recently Added",',
+  BATCAVE,
+  "BatCave discover sort routing",
+  `    // Popular -> sort "rating" desc, POST to /comix/.
+    const $ = await this.fetchBrowse(page, "rating", "desc");`,
+  `    const sort =
+      section.id === "most_read"
+        ? "news_read"
+        : section.id === "recently_added"
+          ? "date"
+          : "rating";
+    const $ = await this.fetchBrowse(page, sort, "desc");`,
 );
 
 // Covers and pages load straight from BatCave over HTTPS. Its hosts refuse image proxies:
@@ -483,23 +201,10 @@ const BATCAVE_IMAGE_HELPERS = `  private absoluteUrl(src: string): string {
   }`;
 
 await patchRegex(
-  "src/Batcave/main.ts",
+  BATCAVE,
   "BatCave split cover and chapter image routing",
   /  private absoluteUrl\(src: string\): string \{[\s\S]*?\n  \}\n\n  private parseStatus/u,
   `${BATCAVE_IMAGE_HELPERS}\n\n  private parseStatus`,
-);
-
-await patchExact(
-  "src/Batcave/pbconfig.ts",
-  "BatCave version 1.4.12.11",
-  '  version: "1.4.12.5",',
-  '  version: "1.4.12.11",',
-);
-await patchExact(
-  "src/Batcave/pbconfig.ts",
-  "BatCave English description",
-  '  description:\n    "Comics in inglese da BatCave, con Home dedicata, ricerca avanzata, sessione Cloudflare persistente e protezione ATS delle immagini esterne.",',
-  '  description:\n    "English comics from BatCave with a dedicated Home, advanced search, persistent Cloudflare session and direct HTTPS covers.",',
 );
 
 // Only 404 used to be an error: a 403 without a Cloudflare challenge, a 429 or a 5xx
@@ -520,9 +225,9 @@ const BATCAVE_NOT_FOUND = [
   "    }",
 ].join("\n");
 await writeFile(
-  "src/Batcave/main.ts",
+  BATCAVE,
   patchAll(
-    await readFile("src/Batcave/main.ts", "utf8"),
+    await readFile(BATCAVE, "utf8"),
     "BatCave HTTP errors",
     BATCAVE_NOT_FOUND,
     BATCAVE_NOT_FOUND +
@@ -539,9 +244,9 @@ const MMRCMS_NOT_FOUND = [
   "    }",
 ].join("\n");
 await writeFile(
-  "src/utils/mmrcms/template.ts",
+  MMRCMS,
   patchAll(
-    await readFile("src/utils/mmrcms/template.ts", "utf8"),
+    await readFile(MMRCMS, "utf8"),
     "MMRCMS HTTP errors",
     MMRCMS_NOT_FOUND,
     MMRCMS_NOT_FOUND +
@@ -552,34 +257,21 @@ await writeFile(
   ),
 );
 
-await patchExact(
-  "src/ReadComicsOnline/pbconfig.ts",
-  "Read Comics Online version 1.4.15.10",
-  '  version: "1.4.15.5",',
-  '  version: "1.4.15.10",',
-);
-await patchExact(
-  "src/ReadComicsOnline/pbconfig.ts",
-  "Read Comics Online English description",
-  '  description: "Comics in inglese da Read Comics Online, con Home e impostazioni dedicate, ricerca ordinabile e sessione Cloudflare persistente.",',
-  '  description: "English comics from Read Comics Online with a dedicated Home, source settings, sortable browsing and a persistent Cloudflare session.",',
-);
-
 // Featured "Top rated" banners: synopsis plus publisher/year badges from the list markup.
 await patchExact(
-  "src/Batcave/main.ts",
+  BATCAVE,
   "BatCave featured helpers import",
   'import * as cheerio from "cheerio";',
   'import { INFO_SYMBOLS, infoItems, shortSummary } from "../common/discover";\nimport * as cheerio from "cheerio";',
 );
 await patchExact(
-  "src/Batcave/main.ts",
+  BATCAVE,
   "BatCave list item details type",
   "      mangaId: string;\n      title: string;\n      imageUrl: string;\n    }) => void,",
   "      mangaId: string;\n      title: string;\n      imageUrl: string;\n      summary: string;\n      meta: string[];\n    }) => void,",
 );
 await patchExact(
-  "src/Batcave/main.ts",
+  BATCAVE,
   "BatCave list item details",
   "      cb({ mangaId: this.parsePath(href), title, imageUrl });",
   [
@@ -593,13 +285,12 @@ await patchExact(
   ].join("\n"),
 );
 await patchExact(
-  "src/Batcave/main.ts",
+  BATCAVE,
   "BatCave featured top rated details",
   [
     "    this.eachListItem($, (parsed) => {",
     "      items.push({",
-    "        type:",
-    '          section.id === "top_rated" ? "featuredCarouselItem" : "simpleCarouselItem",',
+    '        type: "featuredCarouselItem",',
     "        mangaId: parsed.mangaId,",
     "        imageUrl: parsed.imageUrl,",
     "        title: parsed.title,",
@@ -641,7 +332,7 @@ await patchExact(
 // which leaked into the genres. Read the row after its label and keep only the
 // genre links (`/ComicList/g=<id>/`).
 await patchExact(
-  "src/Batcave/main.ts",
+  BATCAVE,
   "BatCave details rows",
   [
     "    const author = this.ownText(",
@@ -665,7 +356,7 @@ await patchExact(
   ].join("\n"),
 );
 await patchExact(
-  "src/Batcave/main.ts",
+  BATCAVE,
   "BatCave details row helper",
   "  private ownText(el: Cheerio<AnyNode>): string {\n    return el.clone().children().remove().end().text().trim();\n  }",
   [
@@ -684,7 +375,7 @@ await patchExact(
   ].join("\n"),
 );
 await patchExact(
-  "src/Batcave/main.ts",
+  BATCAVE,
   "BatCave unused ownText imports",
   'import { CheerioAPI, Cheerio } from "cheerio";\nimport type { AnyNode } from "domhandler";\n',
   'import { CheerioAPI } from "cheerio";\n',
@@ -700,7 +391,6 @@ await patchExact(
 //   the issue number comes from the chapter slug, annuals/specials get 0 and
 //   keep their name; "#24" alone has no title beyond the number;
 // - some list titles are double-encoded ("Tangle &amp;amp; Whisper").
-const MMRCMS = "src/utils/mmrcms/template.ts";
 await patchRegex(
   MMRCMS,
   "MMRCMS search and list parsing",
@@ -812,9 +502,8 @@ await patchRegex(
         chapterId,
         sourceManga,
         title,
-        volume: 0,
         chapNum,
-        publishDate: this.parseDate(dateStr) ?? new Date(0),
+        publishDate: this.parseDate(dateStr),
         langCode: this.langCode,
       });
     });
@@ -871,29 +560,16 @@ await patchRegex(
 // A page answering 200 with something else (maintenance, a changed layout, HTML instead of
 // JSON) was read as a series without chapters or a chapter without pages. Say so instead.
 await patchExact(
-  "src/Batcave/main.ts",
+  BATCAVE,
   "BatCave missing chapter list",
   "    if (!data) return [];\n",
   '    if (!data) throw new Error("BatCave: chapter list not found on the series page.");\n',
 );
 await patchExact(
-  "src/Batcave/main.ts",
+  BATCAVE,
   "BatCave empty chapter",
   "      pages.push(this.absoluteUrl(trimmed));\n    }\n",
   '      pages.push(this.absoluteUrl(trimmed));\n    }\n    if (pages.length === 0) throw new Error("BatCave: no pages returned for this chapter.");\n',
-);
-await patchExact(
-  MMRCMS,
-  "MMRCMS unrecognised series page",
-  "    return chapters;\n",
-  [
-    "    // A series may have no issues yet, but its page always has a title.",
-    '    if (chapters.length === 0 && $("h1.text-2xl").length === 0) {',
-    "      throw new Error(`${this.sourceName}: series page not recognised.`);",
-    "    }",
-    "    return chapters;",
-    "",
-  ].join("\n"),
 );
 await patchExact(
   MMRCMS,
@@ -913,82 +589,274 @@ await patchExact(
 // `gateway.schedule`, which repeats the request natively on any gateway failure, so the
 // Cloudflare banner below still applies. Images, the parsers and the native path are unchanged.
 await patchExact(
-  "src/Batcave/main.ts",
+  BATCAVE,
   "BatCave gateway import",
   'import { BatCaveSettingsForm } from "./settings";\n',
   'import { BatCaveSettingsForm } from "./settings";\nimport { SourceGateway } from "../common/networkGateway";\n',
 );
 await patchExact(
-  "src/Batcave/main.ts",
+  BATCAVE,
   "BatCave gateway instance",
   'const BASE_URL = "https://batcave.biz";\n',
   'const BASE_URL = "https://batcave.biz";\n\n// Off and unconfigured by default: then every request takes the native path.\nconst gateway = new SourceGateway("batcave", ["batcave.biz"]);\n',
 );
 await patchExact(
-  "src/Batcave/main.ts",
+  BATCAVE,
   "BatCave gateway request bypass",
   "  override async interceptRequest(request: Request): Promise<Request> {\n",
   "  override async interceptRequest(request: Request): Promise<Request> {\n    // The gateway call carries its own headers and never the site's.\n    if (gateway.isGatewayRequest(request)) return request;\n",
 );
 await patchExact(
-  "src/Batcave/main.ts",
+  BATCAVE,
   "BatCave gateway response bypass",
   '  ): Promise<ArrayBuffer> {\n    if (response.headers?.["cf-mitigated"] === "challenge") {\n',
   '  ): Promise<ArrayBuffer> {\n    if (gateway.isGatewayRequest(request)) return data;\n    if (response.headers?.["cf-mitigated"] === "challenge") {\n',
 );
 await patchExact(
-  "src/Batcave/main.ts",
+  BATCAVE,
   "BatCave gateway field",
   "export class BatCaveExtension implements BatCaveImplementation {\n",
   "export class BatCaveExtension implements BatCaveImplementation {\n  readonly gateway = gateway;\n",
 );
 await patchExact(
-  "src/Batcave/main.ts",
+  BATCAVE,
   "BatCave gateway redirect handler",
   "    this.globalRateLimiter.registerInterceptor();\n  }\n",
   '    this.globalRateLimiter.registerInterceptor();\n    Application.setRedirectHandler(Application.Selector(gateway, "handleRedirect"));\n  }\n',
 );
 await patchExact(
-  "src/Batcave/main.ts",
+  BATCAVE,
   "BatCave gateway settings",
   "    return new BatCaveSettingsForm();\n",
   "    return new BatCaveSettingsForm(gateway);\n",
 );
 {
-  const source = await readFile("src/Batcave/main.ts", "utf8");
+  const source = await readFile(BATCAVE, "utf8");
   if (source.split("await Application.scheduleRequest(").length - 1 !== 3) {
     throw new Error("BatCave requests changed; review the gateway transport before building.");
   }
   await writeFile(
-    "src/Batcave/main.ts",
+    BATCAVE,
     source.replaceAll("await Application.scheduleRequest(", "await gateway.schedule("),
   );
 }
 
-const batcave = await readFile("src/Batcave/main.ts", "utf8");
-if (
-  !batcave.includes("gateway.isGatewayRequest(request)") ||
-  batcave.includes("Application.scheduleRequest(")
-) {
-  throw new Error("BatCave Network Gateway transport was not installed.");
+// Paperback shows the issue number itself, so "Batman (2025-) #14" has no title of its own,
+// while "Batman (2025-) Annual 1" keeps "Annual 1". A missing volume or date stays missing
+// instead of reading "Vol. 0" and "1 January 1970".
+await patchExact(
+  BATCAVE,
+  "BatCave chapter fields",
+  "        title: chap.title,\n        volume: 0,\n",
+  "        title: this.chapterTitle(chap, seriesTitle),\n",
+);
+await patchExact(
+  BATCAVE,
+  "BatCave series title for chapters",
+  "    const chapters: Chapter[] = [];\n    for (const chap of data.chapters ?? []) {\n",
+  [
+    '    const seriesTitle = $("header.page__header h1").first().text().trim();',
+    "    const chapters: Chapter[] = [];",
+    "    for (const chap of data.chapters ?? []) {",
+    "",
+  ].join("\n"),
+);
+await patchRegex(
+  BATCAVE,
+  "BatCave date parsing",
+  / {2}private parseDate\(dateText: string \| undefined\): Date \{[\s\S]*?\n {2}\}\n/u,
+  `  // "7.10.2026"
+  private parseDate(dateText: string | undefined): Date | undefined {
+    const m = dateText?.match(/(\\d{1,2})\\.(\\d{1,2})\\.(\\d{4})/u);
+    return m ? new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])) : undefined;
+  }
+
+  private chapterTitle(chapter: BatCaveChapter, seriesTitle: string): string {
+    const title = chapter.title.trim();
+    const own = seriesTitle && title.startsWith(seriesTitle) ? title.slice(seriesTitle.length) : title;
+    const issue = own.trim().match(/^#\\s*(\\d+(?:\\.\\d+)?)(?:\\s+(.*))?$/u);
+    return issue && Number(issue[1]) === chapter.posi ? (issue[2] ?? "") : own.trim();
+  }
+`,
+);
+await patchExact(BATCAVE, "BatCave artificial genre", '    genres.push("Comic");\n', "");
+await patchExact(
+  BATCAVE,
+  "BatCave English Cloudflare notice",
+  "Verifica Cloudflare già in corso. Completa il banner aperto e riprova.",
+  "Cloudflare verification is already in progress. Complete the existing banner and retry.",
+);
+
+// Details and chapters come from the same page: one request serves both.
+const FETCH_BODY = [
+  "    const htmlStr = Application.arrayBufferToUTF8String(data);",
+  "    const dom = htmlparser2.parseDocument(htmlStr);",
+  "    return cheerio.load(dom);",
+  "  }",
+].join("\n");
+const fetchBodyWithSeries = (seriesTitle, sourceName) =>
+  [
+    "    return Application.arrayBufferToUTF8String(data);",
+    "  }",
+    "",
+    "  async fetchCheerio(request: Request): Promise<CheerioAPI> {",
+    "    return cheerio.load(htmlparser2.parseDocument(await this.fetchHtml(request)));",
+    "  }",
+    "",
+    "  private readonly seriesCache = new RequestCache<string>();",
+    "",
+    "  clearNetworkCache(): void {",
+    "    this.seriesCache.clear();",
+    "  }",
+    "",
+    "  private async fetchSeries(url: string): Promise<CheerioAPI> {",
+    "    const load = async () => {",
+    '      const html = await this.fetchHtml({ url, method: "GET" });',
+    "      // Checked before caching: an error page answering 200 must not be kept.",
+    `      if (!${seriesTitle}.test(html)) throw new Error(\`${sourceName}: series page not recognised.\`);`,
+    "      return html;",
+    "    };",
+    "    return cheerio.load(htmlparser2.parseDocument(await this.seriesCache.get(url, 120, load)));",
+    "  }",
+  ].join("\n");
+for (const [path, cacheModule, seriesTitle, sourceName] of [
+  [BATCAVE, "../common/requestCache", String.raw`/<header[^>]*\bpage__header\b/u`, "BatCave"],
+  [MMRCMS, "../../common/requestCache", String.raw`/<h1[^>]*\btext-2xl\b/u`, "${this.sourceName}"],
+]) {
+  await patchExact(
+    path,
+    "Comics request cache import",
+    'import * as cheerio from "cheerio";\n',
+    `import * as cheerio from "cheerio";\nimport { RequestCache } from "${cacheModule}";\n`,
+  );
+  await patchExact(
+    path,
+    "Comics page request",
+    "  async fetchCheerio(request: Request): Promise<CheerioAPI> {\n",
+    "  private async fetchHtml(request: Request): Promise<string> {\n",
+  );
+  await patchExact(
+    path,
+    "Comics page parsing",
+    FETCH_BODY,
+    fetchBodyWithSeries(seriesTitle, sourceName),
+  );
 }
-if (batcave.includes("images.weserv.nl")) {
-  throw new Error("BatCave covers still go through images.weserv.nl, which BatCave refuses.");
-}
-if (!batcave.includes('host.endsWith(".batcave.biz")')) {
-  throw new Error("BatCave direct HTTPS image routing was not installed.");
-}
-if (batcave.split("response.status >= 400").length - 1 !== 2) {
-  throw new Error("BatCave HTTP error handling was not installed.");
-}
-if (!batcave.includes("pages.push(this.absoluteUrl(trimmed));")) {
-  throw new Error("BatCave chapter pages are no longer using direct image routing.");
-}
-if (batcave.includes('title: "Ultime uscite"')) {
-  throw new Error("BatCave Italian UI labels are still present.");
+for (const [path, label, address, request, url] of [
+  [BATCAVE, "BatCave details", "const url = this.mangaUrl(mangaId);", "url", "url"],
+  [BATCAVE, "BatCave chapters", "const url = this.mangaUrl(sourceManga.mangaId);", "url", "url"],
+  [MMRCMS, "MMRCMS details", "const url = this.getMangaShareUrl(mangaId);", "url", "url"],
+  [
+    MMRCMS,
+    "MMRCMS chapters",
+    "const mangaUrl = this.getMangaShareUrl(sourceManga.mangaId);",
+    "url: mangaUrl",
+    "mangaUrl",
+  ],
+]) {
+  await patchExact(
+    path,
+    `${label} request`,
+    `    ${address}\n    const $ = await this.fetchCheerio({ ${request}, method: "GET" });\n`,
+    `    ${address}\n    const $ = await this.fetchSeries(${url});\n`,
+  );
 }
 
-// Upstream ships the generic MMRCMS "CMS" icon; use the site's own logo instead.
-await copyFile("scripts/icons/ReadComicsOnline.png", "src/ReadComicsOnline/static/icon.png");
+// A Home page answering 200 without its cards is an error too, not an empty carousel.
+await patchExact(
+  BATCAVE,
+  "BatCave empty Latest",
+  '      const hasNextPage = $("li.pagination a[href]").length > 0;\n',
+  '      if (items.length === 0 && page === 1) throw new Error("BatCave: Home not recognised.");\n' +
+    '      const hasNextPage = $("li.pagination a[href]").length > 0;\n',
+);
+await patchExact(
+  BATCAVE,
+  "BatCave empty Home list",
+  "    const hasNextPage = this.hasNextPage($);\n    return { items, metadata",
+  '    if (items.length === 0 && page === 1) throw new Error("BatCave: Home not recognised.");\n' +
+    "    const hasNextPage = this.hasNextPage($);\n    return { items, metadata",
+);
+await patchExact(
+  MMRCMS,
+  "MMRCMS empty Home list",
+  "    return { items, metadata: undefined };\n",
+  "    if (items.length === 0) throw new Error(`${this.sourceName}: Home not recognised.`);\n" +
+    "    return { items, metadata: undefined };\n",
+);
 
-console.log("Finalized English Comics UI, direct BatCave images and HTTP error handling.");
+// Read Comics Online is the only MMRCMS source left and brings its own Home, sorting and
+// settings (scripts/comics/): drop the template's unused versions and options.
+await patchRegex(
+  MMRCMS,
+  "MMRCMS configuration",
+  /export interface MMRCMSConfig \{[\s\S]*?\n\}\n\n/u,
+  "",
+);
+await patchRegex(MMRCMS, "MMRCMS sort options", /const SORT_OPTIONS[\s\S]*?\n\];\n\n/u, "");
+await patchRegex(
+  MMRCMS,
+  "MMRCMS constructor",
+  / {2}readonly sourceName: string;[\s\S]*?(?= {2}requestManager: MMRCMSInterceptor;)/u,
+  `  readonly sourceName = "Read Comics Online";
+
+  get baseUrl(): string {
+    return currentBaseUrl();
+  }
+
+`,
+);
+await patchRegex(
+  MMRCMS,
+  "MMRCMS request manager and settings",
+  / {2}constructor\(config: MMRCMSConfig\) \{[\s\S]*?(?= {2}async initialise\(\))/u,
+  "",
+);
+await patchExact(
+  MMRCMS,
+  "MMRCMS interceptor",
+  "  requestManager: MMRCMSInterceptor;\n",
+  '  requestManager = new MMRCMSInterceptor("main", () => this.baseUrl);\n',
+);
+await patchRegex(
+  MMRCMS,
+  "MMRCMS Home sections and session check",
+  / {2}private async ensureCloudflareSession\(\)[\s\S]*?(?= {2}async getDiscoverSectionItems\()/u,
+  `  abstract getSettingsForm(): Promise<Form>;
+  abstract getDiscoverSections(): Promise<DiscoverSection[]>;
+  abstract getSortingOptions(): Promise<SortingOption[]>;
+
+`,
+);
+await patchRegex(
+  MMRCMS,
+  "MMRCMS sorting",
+  / {2}\/\/ -+\n {2}\/\/ Sorting\n[\s\S]*?(?= {2}\/\/ -+\n {2}\/\/ Search\n)/u,
+  "",
+);
+await patchExact(
+  MMRCMS,
+  "MMRCMS class",
+  "export class MMRCMSExtension implements MMRCMSImplementation {\n" +
+    "  private cloudflareSessionReady = false;\n" +
+    "  private cloudflareSessionCheck?: Promise<void>;\n",
+  "export abstract class MMRCMSExtension implements MMRCMSImplementation {\n",
+);
+await patchExact(
+  MMRCMS,
+  "MMRCMS session state",
+  "    this.cloudflareSessionReady = true;\n    this.cloudflareSessionCheck = undefined;\n",
+  "",
+);
+await patchRegex(MMRCMS, "MMRCMS JSON requests", /\n {2}async fetchJson<T>[\s\S]*?\n {2}\}\n/u, "");
+await patchExact(
+  MMRCMS,
+  "MMRCMS settings import",
+  'import { getBaseUrlOverride, MMRCMSSettingsForm } from "./settings";\n',
+  'import { currentBaseUrl } from "./settings";\n',
+);
+await patchExact(MMRCMS, "MMRCMS content rating", "this.contentRating", "ContentRating.EVERYONE");
+await patchExact(MMRCMS, "MMRCMS language", "this.langCode", '"🇬🇧"');
+await patchExact(MMRCMS, "MMRCMS unused import", "  DiscoverSectionType,\n", "");
+
+console.log("Finalized Comics: Tascabile UI, fixes and HTTP error handling.");

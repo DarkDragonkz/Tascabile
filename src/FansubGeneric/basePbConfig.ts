@@ -8,9 +8,7 @@ import {
 import { BADGES } from "../common/badges";
 
 export const basePbConfig = {
-  name: "",
-  description: "",
-  version: "1.3.0",
+  version: "1.4.0",
   icon: "icon.png",
   language: "it",
   capabilities: [
@@ -26,4 +24,4 @@ export const basePbConfig = {
     { name: "DarkDragonkz", github: "https://github.com/DarkDragonkz" },
   ] as SourceDeveloper[],
   contentRating: ContentRating.EVERYONE as ContentRating,
-} satisfies ExtensionInfo;
+} satisfies Omit<ExtensionInfo, "name" | "description">;

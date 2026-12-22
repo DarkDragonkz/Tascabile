@@ -18,13 +18,11 @@ export interface Genre {
 
 export interface Team {
   name: string;
-  url: string;
 }
 
 export interface ComicDetail {
   title: string;
   thumbnail: string;
-  thumbnail_small: string;
   description: string | null;
   alt_titles: string[];
   author: string | null;
@@ -32,18 +30,15 @@ export interface ComicDetail {
   genres: Genre[];
   status: string | null;
   adult: number;
-  created_at: string;
   updated_at: string;
   rating: number | null;
   target?: string | null;
   views?: number | null;
   url: string;
-  slug: string;
   chapters: ComicDetailChapter[];
 }
 
 export interface ComicDetailChapter {
-  id: number | null;
   full_title: string;
   title: string | null;
   volume: number | null;

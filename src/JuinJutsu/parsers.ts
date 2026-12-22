@@ -17,7 +17,6 @@ interface ApiComic {
   description?: string;
   adult?: string;
   created?: string;
-  updated?: string;
   thumb_url?: string;
   fullsized_thumb_url?: string;
 }
@@ -83,8 +82,14 @@ export function parseJson<T>(raw: string): T {
   return data as T;
 }
 
+/** A reply without the expected list is an error, not an empty catalogue or chapter. */
+function required<T>(items: T[] | undefined): T[] {
+  if (!Array.isArray(items)) throw new Error("Juin Jutsu: il reader ha cambiato formato.");
+  return items;
+}
+
 export function parseComicList(raw: string): JuinComic[] {
-  return (parseJson<{ comics?: ApiComic[] }>(raw).comics ?? []).map(toComic);
+  return required(parseJson<{ comics?: ApiComic[] }>(raw).comics).map(toComic);
 }
 
 const GATEWAY_OPTIONAL_FIELDS = [
@@ -150,17 +155,18 @@ export function parseGatewayCatalog(value: unknown): JuinComic[] {
 
 /** Latest chapters, newest first, skipping hidden ones. */
 export function parseLatestChapters(raw: string): JuinUpdate[] {
-  const { chapters = [] } = parseJson<{
+  const { chapters } = parseJson<{
     chapters?: { comic: ApiComic; chapter: ApiChapter }[];
   }>(raw);
-  return chapters
+  return required(chapters)
     .filter((entry) => entry.chapter.hidden !== "1")
     .map((entry) => ({ comic: toComic(entry.comic), chapter: toChapter(entry.chapter) }));
 }
 
 /** Series details and chapters, newest first (the API lists them oldest first). */
 export function parseComicDetails(raw: string): { comic: JuinComic; chapters: JuinChapter[] } {
-  const data = parseJson<{ comic: ApiComic; chapters?: { chapter: ApiChapter }[] }>(raw);
+  const data = parseJson<{ comic?: ApiComic; chapters?: { chapter: ApiChapter }[] }>(raw);
+  if (!data.comic) throw new Error("Juin Jutsu: scheda della serie non riconosciuta.");
   const chapters = (data.chapters ?? [])
     .map((entry) => entry.chapter)
     .filter((chapter) => chapter.hidden !== "1")
@@ -172,8 +178,7 @@ export function parseComicDetails(raw: string): { comic: JuinComic; chapters: Ju
 
 /** Page images in reading order: filenames are zero-padded (00.jpg, 01.png, 04-05.png…). */
 export function parseChapterPages(raw: string): string[] {
-  const { pages = [] } = parseJson<{ pages?: ApiPage[] }>(raw);
-  return pages
+  return required(parseJson<{ pages?: ApiPage[] }>(raw).pages)
     .filter((page) => page.hidden !== "1" && page.url)
     .sort((a, b) => a.filename.localeCompare(b.filename, "en", { numeric: true }))
     .map((page) => https(page.url));
@@ -251,7 +256,7 @@ function decodeEntities(text: string): string {
   return text
     .replace(/&#(\d+);/gu, (_, code: string) => decodeCodePoint(Number(code)))
     .replace(/&quot;/gu, '"')
-    .replace(/&#039;|&apos;/gu, "'")
+    .replace(/&apos;/gu, "'")
     .replace(/&lt;/gu, "<")
     .replace(/&gt;/gu, ">")
     .replace(/&amp;/gu, "&");

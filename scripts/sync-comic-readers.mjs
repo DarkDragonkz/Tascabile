@@ -245,11 +245,6 @@ async function applyCompatibilityPatches() {
       target: PBCONFIG_IMPORT_TARGET,
       replacement: PBCONFIG_IMPORT_REPLACEMENT,
     },
-    {
-      label: "Batcave Tascabile version bump",
-      target: '  version: "1.4.12.1",',
-      replacement: '  version: "1.4.12.4",',
-    },
   ]);
 
   await patchFile("src/utils/mmrcms/template.ts", [
@@ -409,11 +404,6 @@ async function applyCompatibilityPatches() {
       label: "Read Comics Online type-only ExtensionInfo import",
       target: PBCONFIG_IMPORT_TARGET,
       replacement: PBCONFIG_IMPORT_REPLACEMENT,
-    },
-    {
-      label: "Read Comics Online Tascabile version bump",
-      target: '  version: "1.4.15.2",',
-      replacement: '  version: "1.4.15.4",',
     },
   ]);
 }

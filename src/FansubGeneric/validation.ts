@@ -60,7 +60,6 @@ function toChapter(value: unknown): ComicDetailChapter | undefined {
   const url = text(value.url);
   if (!url) return undefined;
   return {
-    id: nullableNumber(value.id),
     full_title: text(value.full_title) ?? "",
     title: nullableText(value.title),
     volume: nullableNumber(value.volume),
@@ -69,9 +68,7 @@ function toChapter(value: unknown): ComicDetailChapter | undefined {
     language: text(value.language) ?? "",
     teams: Array.isArray(value.teams)
       ? value.teams.map((team): Team | null =>
-          isObject(team) && typeof team.name === "string"
-            ? { name: team.name, url: text(team.url) ?? "" }
-            : null,
+          isObject(team) && typeof team.name === "string" ? { name: team.name } : null,
         )
       : [],
     published_on: text(value.published_on) ?? "",
@@ -97,8 +94,9 @@ function toListItem(value: unknown): ComicListItem | undefined {
   };
 }
 
-/** `/comics` and `/search/<title>`: series with an unusable slug are skipped, not fatal. */
-export function parseComicList(raw: string, what = "Catalogo"): ComicListItem[] {
+/** `/comics`: series with an unusable slug are skipped, not fatal. */
+export function parseComicList(raw: string): ComicListItem[] {
+  const what = "Catalogo";
   const body = parseBody(raw, what);
   if (!isObject(body) || !Array.isArray(body.comics)) throw invalid(what, "comics");
   return body.comics.flatMap((item) => toListItem(item) ?? []);
@@ -115,10 +113,8 @@ export function parseComicDetail(raw: string): ComicDetail {
   if (!Array.isArray(comic.chapters)) throw invalid(what, "comic.chapters");
   return {
     title,
-    slug: text(comic.slug) ?? "",
     url: text(comic.url) ?? "",
     thumbnail: text(comic.thumbnail) ?? "",
-    thumbnail_small: text(comic.thumbnail_small) ?? "",
     description: nullableText(comic.description),
     alt_titles: strings(comic.alt_titles),
     author: nullableText(comic.author),
@@ -132,7 +128,6 @@ export function parseComicDetail(raw: string): ComicDetail {
       : [],
     status: nullableText(comic.status),
     adult: adultFlag(comic.adult),
-    created_at: text(comic.created_at) ?? "",
     updated_at: text(comic.updated_at) ?? "",
     rating: nullableNumber(comic.rating),
     target: nullableText(comic.target),

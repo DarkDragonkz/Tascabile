@@ -95,6 +95,7 @@ export const STATUS_OPTIONS: MadaraOption[] = [
   { id: "end", title: "Completato" },
   { id: "on-hold", title: "In pausa" },
   { id: "canceled", title: "Cancellato" },
+  { id: "upcoming", title: "In arrivo" },
 ];
 
 /** `/manga/<slug>/` → `<slug>`; undefined for links outside the manga directory. */
@@ -123,9 +124,7 @@ export function parseMangaList(html: string, now = Date.now()): MadaraCard[] {
     // Series without chapters show a placeholder link to `…/n-a/` titled "0".
     const latestChapterId = chapterIdFromUrl(chapterLink.attr("href"));
     const hasChapter = latestChapterId !== undefined && latestChapterId !== "n-a";
-    // "NEW"/"HOT" are promotional badges, not the series type.
     const badges = item.find(".manga-title-badges");
-    const type = cleanText(badges.first().text());
     const genreIds = item
       .find(".mg_genres a, .genres-content a")
       .map((_, a) => genreIdFromUrl($(a).attr("href")))
@@ -135,7 +134,7 @@ export function parseMangaList(html: string, now = Date.now()): MadaraCard[] {
       mangaId,
       title: cleanText(link.text()),
       imageUrl: imageOf(item.find("img").first()),
-      type: /^(new|hot)$/iu.test(type) ? undefined : type || undefined,
+      type: badgeType(badges.first().text()),
       latestChapterId: hasChapter ? latestChapterId : undefined,
       latestChapterTitle: hasChapter ? chapterLabel(cleanText(chapterLink.text())) : undefined,
       updatedAt: parseDate(dateText($, chapter.find(".post-on").first()), now),
@@ -143,6 +142,12 @@ export function parseMangaList(html: string, now = Date.now()): MadaraCard[] {
     });
   });
   return [...cards.values()];
+}
+
+/** The title badge is the series type ("Manhwa"), unless it is a promotion or a status. */
+function badgeType(text: string): string | undefined {
+  const label = cleanText(text);
+  return /^(?:new|hot|droppato|18\+)?$/iu.test(label) ? undefined : label;
 }
 
 /** `/manga-genre/<slug>/` → `<slug>`; "" for other links. */
@@ -163,10 +168,12 @@ export function parseMangaDetails(html: string): MadaraDetails {
   const $ = cheerio.load(html);
   const rows = new Map<string, Cheerio<AnyNode>>();
   $(".post-content_item").each((_, element) => {
-    const heading = cleanText($(element).find(".summary-heading").text())
+    // AnimeShinigami's synopsis is a row with a bare <h5> heading and no `.summary-content`.
+    const heading = cleanText($(element).find(".summary-heading, h5").first().text())
       .toLowerCase()
       .replace(/\(s\)$/u, "");
-    rows.set(heading, $(element).find(".summary-content").first());
+    const content = $(element).find(".summary-content").first();
+    rows.set(heading, content.length > 0 ? content : $(element).children("div").last());
   });
   const row = (...names: string[]) => names.map((name) => rows.get(name)).find(Boolean);
   const links = (node: Cheerio<AnyNode> | undefined) =>
@@ -200,13 +207,13 @@ export function parseMangaDetails(html: string): MadaraDetails {
       .map((name) => name.trim())
       .filter((name) => name && name !== title),
     imageUrl: originalImage(imageOf($(".summary_image img").first())),
-    synopsis: synopsisOf($),
+    synopsis: synopsisOf($, row("summary", "trama")),
     authors: links(row("author", "autore", "authors")),
     artists: links(row("artist", "artista", "artists")),
     genres,
     status: STATUS[statusText] ?? (statusText ? capitalize(statusText) : undefined),
     released: cleanText(row("release", "anno", "rilascio")?.text() ?? "") || undefined,
-    type: cleanText(row("type", "tipo")?.text() ?? "") || cleanText(badge.text()) || undefined,
+    type: cleanText(row("type", "tipo")?.text() ?? "") || badgeType(badge.first().text()),
     adult: badge.hasClass("adult") || genres.some((genre) => isAdultGenre(genre.id)),
   };
 }
@@ -352,17 +359,19 @@ function dateText($: CheerioAPI, node: Cheerio<AnyNode>): string | undefined {
   return cleanText(node.text()) || node.find("a[title]").attr("title") || undefined;
 }
 
-function synopsisOf($: CheerioAPI): string {
-  const text = $(".summary__content, .description-summary .summary__content")
-    .first()
+/** `og:description` is cut after a few lines, so it is only the last resort. */
+function synopsisOf($: CheerioAPI, row: Cheerio<AnyNode> | undefined): string {
+  const theme = $(".summary__content, .description-summary").first();
+  const block = theme.length > 0 || !row ? theme : row;
+  const paragraphs = block
     .find("p")
     .map((_, p) => cleanText($(p).text()))
     .get()
     .filter(Boolean)
     .join("\n\n");
   return (
-    text ||
-    cleanText($(".summary__content, .description-summary").first().text()) ||
+    paragraphs ||
+    cleanText(block.text()) ||
     cleanText($('meta[property="og:description"], meta[name="description"]').attr("content") ?? "")
   );
 }

@@ -20,7 +20,7 @@ await build({
 });
 const load = (name) => import(pathToFileURL(`${directory}/${name}.mjs`).href);
 const { chapterLabel, chapterNumber, chapterTitle, matchesQuery } = await load("chapters");
-const { isChallengeResponse, searchSegment } = await load("network");
+const { isChallengeResponse } = await load("network");
 const { FansubResponseError, parseChapterPages, parseComicDetail, parseComicList } =
   await load("validation");
 
@@ -88,6 +88,9 @@ await test("chapter list titles drop empty or redundant full titles but keep ext
   assert.equal(chapterTitle(SAMPLES.emptyTitle), "");
   assert.equal(chapterTitle(SAMPLES.untitled), "");
   assert.equal(chapterTitle(SAMPLES.extra), "Artbook");
+  assert.equal(chapterTitle(SAMPLES.quoted), "Eeek!");
+  // Quotes inside a title are part of it.
+  assert.equal(chapterTitle({ ...SAMPLES.quoted, title: '"A" e "B"' }), '"A" e "B"');
 });
 
 await test("Home labels always say which chapter or volume came out", () => {
@@ -115,27 +118,6 @@ await test("local search matches title, alternative titles and author without ac
   assert.ok(matchesQuery({ title: "1/2 Principe", author: null }, "1/2 PRINCIPE"));
   // Composed (é) and decomposed (e + U+0301) accents match each other.
   assert.ok(matchesQuery({ title: "Pok\u00e9mon", author: null }, "Poke\u0301mon"));
-});
-
-await test("search segments are encoded; titles the server cannot answer stay local", () => {
-  // Live: GTO answers 400 to `/search/100%` and 200 to `/search/100%25`.
-  assert.equal(searchSegment("100%"), "100%25");
-  assert.equal(searchSegment("one piece"), "one%20piece");
-  assert.equal(searchSegment("Kaguya-sama #2?"), "Kaguya-sama%20%232%3F");
-  // A slash is refused even encoded (`%2F` → 404 on TuttoAnimeManga): local search.
-  assert.equal(searchSegment("1/2 Principe"), undefined);
-  assert.equal(searchSegment("a\\b c"), undefined);
-  // Fewer than three letters: the API returns nothing, so also local.
-  assert.equal(searchSegment("ab"), undefined);
-  // "é" decomposed is two code points, but one character once composed.
-  assert.equal(searchSegment("e\u0301e"), undefined);
-  assert.equal(searchSegment("..."), undefined);
-  // Unicode: decomposed input is sent composed (NFC), the same bytes as typed é.
-  assert.equal(searchSegment("Poke\u0301mon"), searchSegment("Pok\u00e9mon"));
-  assert.equal(searchSegment("Poke\u0301mon"), "Pok%C3%A9mon");
-  assert.equal(searchSegment("進撃の巨人"), encodeURIComponent("進撃の巨人"));
-  // Three characters even when one of them is decomposed into two code points.
-  assert.equal(searchSegment("e\u0301te\u0301"), encodeURIComponent("\u00e9t\u00e9"));
 });
 
 await test("Cloudflare challenges are told apart from ordinary HTTP errors", () => {
@@ -187,7 +169,7 @@ await test("catalogue: valid empty list, skipped unusable series, readable failu
   assert.throws(() => parseComicList(""), /risposta vuota/u);
   assert.throws(() => parseComicList('{"error":"maintenance"}'), /«comics»/u);
   assert.throws(() => parseComicList('{"comics":{}}'), FansubResponseError);
-  assert.throws(() => parseComicList("[]", "Ricerca"), { message: /^Ricerca: /u });
+  assert.throws(() => parseComicList("[]"), { message: /^Catalogo: /u });
 });
 
 await test("series details keep the API's chapter order and need title and chapters", () => {

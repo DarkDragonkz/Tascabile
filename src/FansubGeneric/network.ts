@@ -82,20 +82,6 @@ export class MainInterceptor extends PaperbackInterceptor {
   }
 }
 
-/**
- * The `/search/<title>` path segment, or undefined when the readers cannot answer it:
- * below three letters they return nothing, and a slash is rejected even encoded
- * (`%2F` → 404 on Apache). Composed and decomposed accents are sent the same way (NFC).
- */
-export function searchSegment(title: string): string | undefined {
-  const normalized = title.normalize("NFC").trim();
-  // Characters as read: a base character with its combining marks counts once.
-  const characters = normalized.match(/\P{Mark}\p{Mark}*/gu)?.length ?? 0;
-  if (characters < 3) return undefined;
-  if (/[/\\]/u.test(normalized) || /^\.+$/u.test(normalized)) return undefined;
-  return encodeURIComponent(normalized);
-}
-
 export class APIRequests {
   private readonly cache = new RequestCache<string>();
 
@@ -119,14 +105,9 @@ export class APIRequests {
     return url.toString();
   }
 
-  /** The whole catalogue (`/comics`). */
+  /** The whole catalogue (`/comics`): one request serves the Home and every search. */
   async catalog(): Promise<ComicListItem[]> {
-    return parseComicList(await this.fetchText(this.url("comics"), 60));
-  }
-
-  /** Server-side search; `segment` comes from {@link searchSegment}. */
-  async search(segment: string): Promise<ComicListItem[]> {
-    return parseComicList(await this.fetchText(this.url("search", segment), 15), "Ricerca");
+    return parseComicList(await this.fetchText(this.url("comics"), 300));
   }
 
   async comic(slug: string): Promise<ComicDetail> {

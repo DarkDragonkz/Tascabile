@@ -32,7 +32,7 @@ Repository di estensioni per **Paperback 0.9** (iPhone e iPad) dedicata soprattu
 | **Shinobi Scans** | manhwa, webtoon | Overgeared, The Return of the Disaster-Class Hero; ricerca per genere e stato |
 | **AnimeShinigami** | manhwa | Nano Machine e altri manhwa d'azione; ricerca per genere e stato |
 
-Le sei fonti fansub storiche (da GTO a TuttoAnimeManga) hanno **Home, impostazioni e filtri dedicati**, pensati sul catalogo di ogni team; condividono soltanto l'infrastruttura tecnica (rete, cache, parsing). Juin Jutsu legge l'API del suo reader FoOlSlide; Shinobi Scans e AnimeShinigami condividono un motore per il tema WordPress Madara, con i generi di ricerca presi dal sito stesso. Nelle Home le copertine usano le miniature leggere del sito, mentre la scheda del manga mostra la copertina originale.
+Le sei fonti fansub storiche (da GTO a TuttoAnimeManga) hanno **Home, impostazioni e filtri dedicati**, pensati sul catalogo di ogni team; condividono soltanto l'infrastruttura tecnica (rete, cache, parsing, moduli). Juin Jutsu legge l'API del suo reader FoOlSlide; Shinobi Scans e AnimeShinigami condividono un motore per il tema WordPress Madara, con i generi di ricerca presi dal sito stesso. Nelle Home le copertine usano le miniature leggere del sito, mentre la scheda del manga mostra la copertina originale.
 
 ### Comics in inglese
 
@@ -50,6 +50,7 @@ Juin Jutsu Team e BatCave offrono un Network Gateway opzionale, personale e spen
 ## Limiti noti
 
 - **Cloudflare (BatCave, Read Comics Online e le sei fansub storiche):** quando il sito richiede una verifica, Paperback mostra il banner per consentire all'utente di completarla. Le richieste vengono messe in pausa per evitare verifiche simultanee e i cookie ottenuti vengono riutilizzati per ridurre le verifiche ripetute. A novembre 2026 la verifica è attiva su Hasta Team e Hasta Team DDT.
+- **Shinobi Scans** blocca temporaneamente le connessioni che fanno troppe richieste: l'estensione rallenta da sola e, se il blocco scatta, lo segnala. Basta riprovare più tardi.
 - **Contenuti 18+ nelle liste:** il catalogo di Shinobi Scans/AnimeShinigami non indica nelle liste se una serie è per adulti; la classificazione è affidabile solo nella scheda (e nei risultati di ricerca Madara, che riportano i generi).
 - **Niadd è stata rimossa (dicembre 2026): il sito non funziona più.** Tutte le pagine rispondono con un errore del server e il certificato di sicurezza è scaduto. Se l'hai installata puoi eliminarla da Paperback.
 - **NineManga** e **ReadComicOnline** sono disabilitate: i siti sono offline o instabili. Il codice di NineManga resta nel repository come riferimento storico.
@@ -95,7 +96,7 @@ src/
 ├── ShinobiScans/, AnimeShinigami/   # configurazione dei due siti Madara
 ├── common/                    # helper condivisi (cache, caroselli della Home)
 └── NineManga/                 # sorgente storica, disabilitata
-scripts/                       # sync e personalizzazione dei reader Comics
+scripts/                       # sync e correzioni dei reader Comics (scripts/comics/: file scritti per Tascabile)
 tests/, fixtures/              # test offline e pagine reali catturate
 ```
 

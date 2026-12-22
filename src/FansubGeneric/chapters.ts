@@ -37,13 +37,17 @@ function displayNumber(chapter: ChapterNumbering): string | undefined {
   return part > 0 ? `${chapter.chapter ?? 0}.${part}` : String(chapter.chapter);
 }
 
+/** The team's title, without the quotes some of them add around it ("Eeek!"). */
+function ownTitle(chapter: ChapterNumbering): string {
+  return chapter.title?.trim().replace(/^"([^"]*)"$/u, "$1") ?? "";
+}
+
 /**
  * Title for the chapter list: the team's title, or the full title for unnumbered extras.
  * Parts from 10 up carry "Parte N", which their chapter number cannot show.
  */
 export function chapterTitle(chapter: ChapterNumbering): string {
-  const title =
-    chapter.title?.trim() || (chapter.chapter === null ? chapter.full_title.trim() : "");
+  const title = ownTitle(chapter) || (chapter.chapter === null ? chapter.full_title.trim() : "");
   const part = partOf(chapter);
   if (part <= MAX_DECIMAL_PART) return title;
   return title ? `Parte ${part} · ${title}` : `Parte ${part}`;
@@ -54,7 +58,7 @@ export function chapterTitle(chapter: ChapterNumbering): string {
  * releases (chapter 0 inside a volume), or the extra's own title ("Artbook").
  */
 export function chapterLabel(chapter: ChapterNumbering): string {
-  const title = chapter.title?.trim().replace(/^"(.*)"$/u, "$1") ?? "";
+  const title = ownTitle(chapter);
   const number = chapterNumber(chapter);
   const volumeOnly = !number && (chapter.volume ?? 0) > 0;
   const base = volumeOnly

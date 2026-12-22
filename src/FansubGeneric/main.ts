@@ -1,8 +1,7 @@
 import {
   BasicRateLimiter,
-  ContentRating,
   CookieStorageInterceptor,
-  Form,
+  DiscoverSectionType,
   type AdvancedSearchForm,
   type Chapter,
   type ChapterDetails,
@@ -13,6 +12,7 @@ import {
   type DiscoverSectionItem,
   type DiscoverSectionProviding,
   type Extension,
+  type Form,
   type MangaProviding,
   type Metadata,
   type PagedResults,
@@ -21,28 +21,33 @@ import {
   type SearchResultItem,
   type SearchResultsProviding,
   type SettingsFormProviding,
-  type SortingOption,
   type SourceManga,
 } from "@paperback/types";
 
 import { INFO_SYMBOLS, infoItems, relativeDateIt } from "../common/discover";
+import { comicDate, isAdult, sortCatalog, type CatalogSort } from "./catalog";
 import { chapterLabel, matchesQuery } from "./chapters";
+import { hideAdultKey, readSwitch, type FansubConfig, type HomeSection } from "./config";
+import { FansubSearchForm, FansubSettingsForm, type FansubSearchMeta } from "./forms";
 import type { ComicListItem } from "./models";
-import { APIRequests, MainInterceptor, searchSegment } from "./network";
-import { FansubGeneralParsers } from "./parsers";
+import { APIRequests, MainInterceptor } from "./network";
+import { absoluteUrl, contentRating, toChapters, toMangaInfo } from "./parsers";
 
 // Cookies from the Cloudflare check without an expiry would otherwise be dropped at once.
 const BYPASS_COOKIE_FALLBACK_MS = 12 * 60 * 60 * 1000;
 
-export interface FansubGenericParams {
-  name: string;
-  domain: string;
-  contentRating: ContentRating;
+const SECTION_TYPES = {
+  updates: DiscoverSectionType.chapterUpdates,
+  featured: DiscoverSectionType.featured,
+  covers: DiscoverSectionType.simpleCarousel,
+} satisfies Record<HomeSection["layout"], DiscoverSectionType>;
+
+function searchMeta(query: SearchQuery<Metadata>): FansubSearchMeta | undefined {
+  return (query.metadata as { searchMeta?: FansubSearchMeta } | undefined)?.searchMeta;
 }
 
-export type CatalogSort = "recent" | "title_asc" | "title_desc" | "author";
-
-abstract class FansubGeneral
+/** Shared engine for the PizzaReader sites; each one passes its own config. */
+export class FansubExtension
   implements
     SettingsFormProviding,
     Extension,
@@ -52,35 +57,24 @@ abstract class FansubGeneral
     DiscoverSectionProviding,
     CloudflareBypassRequestProviding
 {
-  readonly name: string;
-  public base_url = "";
-  public siteRoot = "";
-  public defaultContentRating = ContentRating.EVERYONE;
-  parser: FansubGeneralParsers;
-  requestManager: APIRequests;
-  mainRateLimiter: BasicRateLimiter;
-  mainInterceptor: MainInterceptor;
-  cookieStorageInterceptor: CookieStorageInterceptor;
+  readonly requestManager: APIRequests;
+  readonly mainRateLimiter: BasicRateLimiter;
+  readonly mainInterceptor: MainInterceptor;
+  // Keeps the Cloudflare clearance (`cf_clearance`) after the in-app check.
+  readonly cookieStorageInterceptor = new CookieStorageInterceptor({ storage: "stateManager" });
 
-  protected constructor(params: FansubGenericParams) {
-    this.name = params.name;
-    this.base_url = params.domain;
-    this.siteRoot = params.domain.replace(/\/api\/?$/u, "").replace(/\/+$/u, "");
-    this.defaultContentRating = params.contentRating ?? ContentRating.EVERYONE;
-    this.parser = new FansubGeneralParsers();
-    this.requestManager = new APIRequests(this.base_url);
+  constructor(private readonly config: FansubConfig) {
+    this.requestManager = new APIRequests(`${config.siteUrl}/api`);
     // Display names contain spaces ("Phoenix Scans"); keep interceptor IDs space-free.
     // Paperback keeps one interceptor per ID: the limiter needs an ID of its own, or
     // registering the main interceptor replaces it and requests are never throttled.
-    const interceptorId = `fansub-${params.name.replace(/\s+/gu, "")}`;
+    const interceptorId = `fansub-${config.name.replace(/\s+/gu, "")}`;
     this.mainRateLimiter = new BasicRateLimiter(`${interceptorId}-rate`, {
       numberOfRequests: 4,
       bufferInterval: 1,
       ignoreImages: true,
     });
-    this.mainInterceptor = new MainInterceptor(interceptorId, this.siteRoot);
-    // Keeps the Cloudflare clearance (`cf_clearance`) after the in-app check.
-    this.cookieStorageInterceptor = new CookieStorageInterceptor({ storage: "stateManager" });
+    this.mainInterceptor = new MainInterceptor(interceptorId, config.siteUrl);
   }
 
   async initialise(): Promise<void> {
@@ -104,156 +98,93 @@ abstract class FansubGeneral
     this.mainInterceptor.markBypassCompleted();
   }
 
-  abstract getSettingsForm(): Promise<Form>;
+  async getSettingsForm(): Promise<Form> {
+    return new FansubSettingsForm(this.config, this);
+  }
 
-  abstract getAdvancedSearchForm(query: SearchQuery<Metadata>): Promise<AdvancedSearchForm>;
+  async getAdvancedSearchForm(query: SearchQuery<Metadata>): Promise<AdvancedSearchForm> {
+    return new FansubSearchForm(this.config, searchMeta(query));
+  }
 
-  abstract getDiscoverSections(): Promise<DiscoverSection[]>;
+  async getDiscoverSections(): Promise<DiscoverSection[]> {
+    return this.config.sections
+      .filter(
+        ({ toggle, adultOnly }) =>
+          !(adultOnly && this.hideAdult()) &&
+          (!toggle || readSwitch(toggle.stateKey, toggle.enabled ?? true)),
+      )
+      .map(({ id, title, subtitle, layout }) => ({
+        id,
+        title,
+        subtitle,
+        type: SECTION_TYPES[layout],
+      }));
+  }
 
-  abstract getDiscoverSectionItems(
+  async getDiscoverSectionItems(
     section: DiscoverSection,
-    metadata: Metadata | undefined,
-  ): Promise<PagedResults<DiscoverSectionItem>>;
+    _metadata: Metadata | undefined,
+  ): Promise<PagedResults<DiscoverSectionItem>> {
+    const config = this.config.sections.find(({ id }) => id === section.id);
+    if (!config) return { items: [] };
+    const comics = (await this.loadCatalog()).filter((comic) => config.filter?.(comic) ?? true);
+    return {
+      items: sortCatalog(comics, config.sort)
+        .slice(0, config.limit)
+        .flatMap((comic) => this.toHomeItem(comic, config) ?? []),
+    };
+  }
 
-  abstract getSearchResults(
+  async getSearchResults(
     query: SearchQuery<Metadata>,
-    metadata: Metadata | undefined,
-    sortingOption: SortingOption | undefined,
-  ): Promise<PagedResults<SearchResultItem>>;
-
-  getMangaDetails(mangaId: string): Promise<SourceManga> {
-    return this.parser.parseMangaDetails(mangaId, this);
-  }
-
-  getChapterDetails(chapter: Chapter): Promise<ChapterDetails> {
-    return this.parser.parseChapterDetails(chapter, this);
-  }
-
-  getChapters(sourceManga: SourceManga): Promise<Chapter[]> {
-    return this.parser.parseChapters(sourceManga, this);
-  }
-
-  protected getHideAdult(): boolean {
-    return false;
-  }
-
-  shouldHideAdult(adult: number): boolean {
-    return this.getHideAdult() && adult === 1;
-  }
-
-  protected async loadCatalog(): Promise<ComicListItem[]> {
-    return (await this.requestManager.catalog()).filter(
-      (comic) => !this.shouldHideAdult(comic.adult),
+    _metadata: Metadata | undefined,
+  ): Promise<PagedResults<SearchResultItem>> {
+    const meta = searchMeta(query);
+    const filters = this.config.filters.flatMap(
+      ({ id, options }) => options.find((option) => option.id === meta?.[id]?.[0])?.filter ?? [],
     );
-  }
-
-  protected async loadSearchComics(query: SearchQuery<Metadata>): Promise<ComicListItem[]> {
-    const title = query.title.trim();
-    if (!title) return this.loadCatalog();
-    // Titles the search endpoint cannot answer (short, or with a slash such as
-    // "1/2 Principe") are matched locally on the catalogue; network errors still surface.
-    const segment = searchSegment(title);
-    const comics = segment
-      ? await this.requestManager.search(segment)
-      : (await this.requestManager.catalog()).filter((comic) => matchesQuery(comic, title));
-    return comics.filter((comic) => !this.shouldHideAdult(comic.adult));
-  }
-
-  protected comicTimestamp(comic: ComicListItem): number {
-    const value = comic.last_chapter?.published_on;
-    const parsed = value ? new Date(value).getTime() : 0;
-    return Number.isFinite(parsed) ? parsed : 0;
-  }
-
-  protected comicDate(comic: ComicListItem): Date | undefined {
-    const timestamp = this.comicTimestamp(comic);
-    return timestamp > 0 ? new Date(timestamp) : undefined;
-  }
-
-  protected updatedWithin(comic: ComicListItem, days: number): boolean {
-    const timestamp = this.comicTimestamp(comic);
-    if (timestamp <= 0) return false;
-    return Date.now() - timestamp <= days * 86_400_000;
-  }
-
-  protected sortCatalog(comics: ComicListItem[], sort: CatalogSort): ComicListItem[] {
-    const result = [...comics];
-    if (sort === "recent") {
-      return result.sort((a, b) => this.comicTimestamp(b) - this.comicTimestamp(a));
-    }
-    if (sort === "title_asc") {
-      return result.sort((a, b) => a.title.localeCompare(b.title, "it"));
-    }
-    if (sort === "title_desc") {
-      return result.sort((a, b) => b.title.localeCompare(a.title, "it"));
-    }
-    return result.sort((a, b) => (a.author ?? "").localeCompare(b.author ?? "", "it"));
-  }
-
-  // Full-size covers reach several MB; lists use the site's 150px thumbnail.
-  // Manga details keep the original cover.
-  protected listThumbnail(comic: ComicListItem): string {
-    return this.normalizeUrl(comic.thumbnail_small || comic.thumbnail);
-  }
-
-  protected toSearchResult(comic: ComicListItem): SearchResultItem {
+    const sort = (meta?.sort?.[0] ?? this.config.defaultSort ?? "recent") as CatalogSort;
+    // The readers' own search ignores authors and queries below three letters and rejects
+    // slashes; the whole catalogue is one request, so it is filtered here instead.
+    const comics = (await this.loadCatalog()).filter(
+      (comic) => matchesQuery(comic, query.title) && filters.every((filter) => filter(comic)),
+    );
     return {
-      mangaId: comic.slug,
-      title: comic.title,
-      imageUrl: this.listThumbnail(comic),
-      subtitle: comic.author || undefined,
-      contentRating: this.contentRatingFor(comic.adult),
+      items: sortCatalog(comics, sort).map((comic) => ({
+        mangaId: comic.slug,
+        title: comic.title,
+        imageUrl: this.listThumbnail(comic),
+        subtitle: comic.author || undefined,
+        contentRating: contentRating(comic),
+      })),
     };
   }
 
-  protected toSimpleItem(comic: ComicListItem): DiscoverSectionItem {
-    return {
-      type: "simpleCarouselItem",
-      mangaId: comic.slug,
-      imageUrl: this.listThumbnail(comic),
-      title: comic.title,
-      subtitle: comic.author ?? "",
-      contentRating: this.contentRatingFor(comic.adult),
-    };
+  async getMangaDetails(mangaId: string): Promise<SourceManga> {
+    const comic = await this.requestManager.comic(mangaId);
+    return { mangaId, mangaInfo: toMangaInfo(comic, this.config.siteUrl, this.config.name) };
   }
 
-  protected toFeaturedItem(comic: ComicListItem, fallbackSupertitle: string): DiscoverSectionItem {
-    return {
-      type: "featuredCarouselItem",
-      mangaId: comic.slug,
-      imageUrl: this.listThumbnail(comic),
-      title: comic.title,
-      supertitle: comic.last_chapter ? chapterLabel(comic.last_chapter) : fallbackSupertitle,
-      infoItems: infoItems(
-        { symbol: INFO_SYMBOLS.date, text: relativeDateIt(this.comicDate(comic)) },
-        { symbol: INFO_SYMBOLS.author, text: comic.author ?? undefined },
-      ),
-      contentRating: this.contentRatingFor(comic.adult),
-    };
+  async getChapters(sourceManga: SourceManga): Promise<Chapter[]> {
+    const comic = await this.requestManager.comic(sourceManga.mangaId);
+    return toChapters(comic, sourceManga, this.config.name);
   }
 
-  protected toChapterUpdateItem(comic: ComicListItem): DiscoverSectionItem | undefined {
-    const chapter = comic.last_chapter;
-    if (!chapter?.url) return undefined;
+  async getChapterDetails(chapter: Chapter): Promise<ChapterDetails> {
+    const urls = (await this.requestManager.getChapterPages(chapter.chapterId))
+      .map((page) => absoluteUrl(this.config.siteUrl, page))
+      .filter(Boolean);
+    if (urls.length === 0) throw new Error("Nessuna pagina valida trovata per questo capitolo.");
     return {
-      type: "chapterUpdatesCarouselItem",
-      mangaId: comic.slug,
-      chapterId: chapter.url,
-      imageUrl: this.listThumbnail(comic),
-      title: comic.title,
-      subtitle: chapterLabel(chapter),
-      publishDate: new Date(chapter.published_on),
-      contentRating: this.contentRatingFor(comic.adult),
+      id: chapter.chapterId,
+      mangaId: chapter.sourceManga.mangaId,
+      pages: [...new Set(urls)],
     };
-  }
-
-  protected contentRatingFor(adult: number): ContentRating {
-    return adult === 1 ? ContentRating.ADULT : this.defaultContentRating;
   }
 
   async checkApi(): Promise<boolean> {
     try {
-      this.requestManager.clearCache();
+      this.clearNetworkCache();
       await this.requestManager.catalog();
       return true;
     } catch {
@@ -265,23 +196,50 @@ abstract class FansubGeneral
     this.requestManager.clearCache();
   }
 
-  normalizeUrl(rawUrl: string | undefined): string {
-    const value = rawUrl?.trim().replace(/\\\//gu, "/") ?? "";
-    if (!value) return "";
-    if (/^https:\/\//iu.test(value)) return value;
-    if (/^http:\/\//iu.test(value)) return value.replace(/^http:/iu, "https:");
-    if (value.startsWith("//")) return `https:${value}`;
-    if (value.startsWith("/")) return `${this.siteRoot}${value}`;
-    return `${this.siteRoot}/${value.replace(/^\/+/, "")}`;
+  private hideAdult(): boolean {
+    return readSwitch(hideAdultKey(this.config), false);
   }
 
-  normalizePages(pages: string[]): string[] {
-    return [
-      ...new Set(
-        pages.map((page) => this.normalizeUrl(page)).filter((page): page is string => !!page),
-      ),
-    ];
+  private async loadCatalog(): Promise<ComicListItem[]> {
+    const comics = await this.requestManager.catalog();
+    return this.hideAdult() ? comics.filter((comic) => !isAdult(comic)) : comics;
+  }
+
+  // Full-size covers reach several MB; lists use the site's 150px thumbnail.
+  // Manga details keep the original cover.
+  private listThumbnail(comic: ComicListItem): string {
+    return absoluteUrl(this.config.siteUrl, comic.thumbnail_small || comic.thumbnail);
+  }
+
+  private toHomeItem(comic: ComicListItem, section: HomeSection): DiscoverSectionItem | undefined {
+    const chapter = comic.last_chapter;
+    const item = {
+      mangaId: comic.slug,
+      imageUrl: this.listThumbnail(comic),
+      title: comic.title,
+      contentRating: contentRating(comic),
+    };
+    if (section.layout === "updates") {
+      if (!chapter) return undefined;
+      return {
+        ...item,
+        type: "chapterUpdatesCarouselItem",
+        chapterId: chapter.url,
+        subtitle: chapterLabel(chapter),
+        publishDate: comicDate(comic),
+      };
+    }
+    if (section.layout === "featured") {
+      return {
+        ...item,
+        type: "featuredCarouselItem",
+        supertitle: chapter ? chapterLabel(chapter) : section.fallbackLabel,
+        infoItems: infoItems(
+          { symbol: INFO_SYMBOLS.date, text: relativeDateIt(comicDate(comic)) },
+          { symbol: INFO_SYMBOLS.author, text: comic.author ?? undefined },
+        ),
+      };
+    }
+    return { ...item, type: "simpleCarouselItem", subtitle: comic.author || undefined };
   }
 }
-
-export default FansubGeneral;

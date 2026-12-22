@@ -105,6 +105,7 @@ await batcaveTest("image URLs: BatCave hosts go HTTPS directly, other HTTP hosts
 for (const status of [403, 429, 503]) {
   await batcaveTest(`HTTP ${status} is an error, not an empty list or a blank series`, async () => {
     failWith = status;
+    source.clearNetworkCache();
     try {
       await assert.rejects(source.getSearchResults({ title: "batman" }, undefined), {
         message: new RegExp(`BatCave HTTP ${status}`, "u"),
@@ -155,7 +156,7 @@ await batcaveTest("details read linked Writer/Artist rows and only real genres",
   // User folders from "In collections" ("All of DC 1535") are not genres.
   assert.deepEqual(
     mangaInfo.tagGroups[0].tags.map((tag) => tag.title),
-    ["action", "adventure", "crime", "fighting", "martial arts", "superhero", "Comic"],
+    ["action", "adventure", "crime", "fighting", "martial arts", "superhero"],
   );
 });
 
@@ -166,7 +167,7 @@ await batcaveTest("chapters come from window.__DATA__ with issue numbers and dat
   const [latest] = chapters;
   assert.deepEqual(
     { id: latest.chapterId, num: latest.chapNum, title: latest.title },
-    { id: "reader/33758/276264", num: 14, title: "Batman (2025-) #14" },
+    { id: "reader/33758/276264", num: 14, title: "" },
   );
   assert.deepEqual(
     [latest.publishDate.getFullYear(), latest.publishDate.getMonth(), latest.publishDate.getDate()],
@@ -199,11 +200,57 @@ await batcaveTest(
     try {
       for (const page of ["<html><title>Maintenance</title></html>", '{"data":{"images":[]}}']) {
         answerWith = page;
-        await assert.rejects(source.getChapters(sourceManga), /BatCave: chapter list not found/u);
+        source.clearNetworkCache();
+        await assert.rejects(
+          source.getChapters(sourceManga),
+          /BatCave: series page not recognised/u,
+        );
         await assert.rejects(source.getChapterDetails(chapter), /BatCave: no pages/u);
       }
     } finally {
       answerWith = undefined;
+      source.clearNetworkCache();
     }
   },
 );
+
+await batcaveTest(
+  "details and chapters share one request; an error page is never kept",
+  async () => {
+    const mangaId = "33758-batman-2025.html";
+    source.clearNetworkCache();
+    answerWith = "<html><title>Maintenance</title></html>";
+    await assert.rejects(source.getMangaDetails(mangaId), /series page not recognised/u);
+    answerWith = undefined;
+    requests.length = 0;
+    await source.getMangaDetails(mangaId);
+    assert.ok((await source.getChapters({ mangaId })).length > 0);
+    assert.equal(requests.length, 1);
+  },
+);
+
+await batcaveTest("a Home page without its cards is an error, not an empty section", async () => {
+  answerWith = "<html><title>Maintenance</title></html>";
+  try {
+    for (const id of ["latest", "top_rated"]) {
+      await assert.rejects(
+        source.getDiscoverSectionItems({ id }, undefined),
+        /Home not recognised/u,
+      );
+    }
+  } finally {
+    answerWith = undefined;
+  }
+});
+
+await batcaveTest("chapter titles keep only what is not the series name or issue number", () => {
+  const title = (text, posi) => source.chapterTitle({ title: text, posi }, "Batman (2025-)");
+  assert.equal(title("Batman (2025-) #14", 14), "");
+  assert.equal(title("Batman (2025-) #14 Noir Edition", 14), "Noir Edition");
+  assert.equal(title("Batman (2025-) Annual 1", 15), "Annual 1");
+  // The printed number differs from the site's position: keep it visible.
+  assert.equal(title("Batman (2025-) #0", 1), "#0");
+  assert.equal(title("Something else", 3), "Something else");
+  assert.equal(source.parseDate("7.10.2026").getMonth(), 9);
+  assert.equal(source.parseDate(""), undefined);
+});

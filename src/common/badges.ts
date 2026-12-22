@@ -2,7 +2,7 @@ import type { SourceBadge } from "@paperback/types";
 
 // Repository badges shared by every source: content type first, then language,
 // with the same label and colour everywhere. The Comics readers are generated, so
-// scripts/customize-comic-readers.mjs repeats `comics` and `english` literally.
+// scripts/finalize-comic-readers.mjs repeats `comics` and `english` literally.
 export const BADGES = {
   manga: { label: "Manga", textColor: "#ffffff", backgroundColor: "#5965f2" },
   fansub: { label: "Fansub", textColor: "#ffffff", backgroundColor: "#8e44ad" },
