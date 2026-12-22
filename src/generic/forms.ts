@@ -15,7 +15,7 @@ import {
 import { filters } from "./filters";
 import type { MangaWorldSource } from "./main";
 import { parseHome } from "./parsers";
-import { hideAdultContent, isGenreHidden } from "./preferences";
+import { isGenreHidden } from "./preferences";
 
 function optionList(items: { id: string; value: string }[]) {
   return items.map(({ id, value }) => ({ id, title: value }));
@@ -241,30 +241,7 @@ class ContentSettings extends Form {
           }),
         ],
       ),
-      Section(
-        {
-          id: "adult_migration",
-          footer:
-            "Nasconde da Home e ricerca le serie con i generi Adulti, Doujinshi, Hentai, Lolicon, Shotacon e Smut. È attiva di default.",
-        },
-        [
-          ToggleRow("hide_migrated_adult_content", {
-            title: "Nascondi contenuti 18+",
-            value: hideAdultContent(),
-            onValueChange: Application.Selector(
-              this as ContentSettings,
-              "handleAdultContentChange",
-            ),
-          }),
-        ],
-      ),
     ];
-  }
-
-  async handleAdultContentChange(value: boolean): Promise<void> {
-    Application.setState(value, "hide_migrated_adult_content");
-    this.reloadForm();
-    Application.invalidateDiscoverSections();
   }
 }
 

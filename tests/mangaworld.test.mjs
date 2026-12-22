@@ -130,7 +130,7 @@ await test("Home: three sections share one request, and genres are asked only on
   assert.deepEqual(requested, [BASE]);
 });
 
-await test("Home: 18+ and hidden genres are left out of lists that show no genres", async () => {
+await test("Home: 18+ series are shown and rated, hidden genres are left out", async () => {
   const usual = answer;
   answer = (url) => {
     if (url.endsWith("/rss/manga/5099.xml")) return feedWith("Azione", "Adulti");
@@ -138,13 +138,12 @@ await test("Home: 18+ and hidden genres are left out of lists that show no genre
     return usual(url);
   };
   const BRYNHILDR = "Brynhildr in the Darkness";
-  const first = titles(await section("updated_section"));
-  assert.equal(first.length, 15);
-  assert.ok(!first.includes(BRYNHILDR));
-
-  state.set("hide_migrated_adult_content", false);
   const { items } = await section("updated_section");
+  assert.equal(items.length, 16);
   assert.equal(items.find((item) => item.title === BRYNHILDR).contentRating, ContentRating.ADULT);
+
+  state.set("hide_tags", ["adulti"]);
+  assert.ok(!titles(await section("updated_section")).includes(BRYNHILDR));
 
   state.set("hide_tags", ["azione"]);
   assert.deepEqual(titles(await section("popular_section")), []);
@@ -153,14 +152,20 @@ await test("Home: 18+ and hidden genres are left out of lists that show no genre
   assert.ok((await section("mese_section")).items.every((item) => !/Manhwa/u.test(item.subtitle)));
 });
 
-await test("Home: a series whose genres stay unknown is left out, a total failure is an error", async () => {
+await test("Home: series with unknown genres are left out only for users who hide some", async () => {
   const usual = answer;
   answer = (url) => (url.endsWith("/rss/manga/5099.xml") ? undefined : usual(url));
+  const { items } = await section("updated_section");
+  assert.equal(items.length, 16);
+  assert.equal(items[0].contentRating, undefined);
+  state.set("hide_tags", ["yaoi"]);
   assert.equal((await section("updated_section")).items.length, 15);
 
   state.clear();
   source = new MangaWorldSource(BASE);
   answer = (url) => (url === BASE ? home.replace(/id="hero"/u, "") : undefined);
+  assert.equal((await section("updated_section")).items.length, 16);
+  state.set("hide_tags", ["yaoi"]);
   await assert.rejects(section("updated_section"), /MangaWorld HTTP 404/u);
 });
 
@@ -201,10 +206,10 @@ await test("search: cards, authors and next page", async () => {
   });
 });
 
-await test("search: 18+ series are hidden by default and rated as such when shown", async () => {
+await test("search: 18+ series are shown and rated as such", async () => {
   answer = () => adult;
-  assert.deepEqual(titles(await source.getSearchResults(SEARCH, undefined, undefined)), []);
-  state.set("hide_migrated_adult_content", false);
+  // The old switch, on by default, no longer hides anything.
+  state.set("hide_migrated_adult_content", true);
   const { items } = await source.getSearchResults(SEARCH, undefined, undefined);
   assert.equal(items.length, 3);
   assert.ok(items.every((item) => item.contentRating === ContentRating.ADULT));
@@ -222,6 +227,7 @@ await test("search: 18+ series are hidden by default and rated as such when show
 await test("search: exclusions are asked to the site and checked on every card", async () => {
   await source.loadFilters();
   state.set("hide_type", ["manhua"]);
+  state.set("hide_tags", ["horror"]);
   const { items } = await source.getSearchResults(
     {
       title: " l'arma ",
@@ -238,7 +244,7 @@ await test("search: exclusions are asked to the site and checked on every card",
   const query = queryOf(requested.at(-1));
   assert.equal(query.get("keyword"), "l'arma");
   assert.deepEqual(query.getAll("genre"), ["azione"]);
-  assert.ok(["drammatico", "adulti", "smut"].every((id) => query.getAll("exclude").includes(id)));
+  assert.deepEqual(query.getAll("exclude"), ["drammatico", "horror"]);
   // The site can only include types: all but the excluded and the hidden one.
   assert.deepEqual(query.getAll("type"), ["doujinshi", "manga", "oneshot", "thai", "vietnamese"]);
   assert.deepEqual(
@@ -257,8 +263,8 @@ await test("filters: genres, types and sort orders come from the archive form", 
   const genres = await section("genre_section");
   assert.equal(genres.items[0].name, "Azione");
   assert.deepEqual(genres.items[0].searchQuery.metadata, { genres: { azione: "included" } });
-  assert.equal(genres.items.length, 30, "36 genres without the six 18+ ones");
-  assert.equal((await section("type_section")).items.length, 6, "seven types without Doujinshi");
+  assert.equal(genres.items.length, 36);
+  assert.equal((await section("type_section")).items.length, 7);
   assert.equal(requested.length, 1);
 });
 

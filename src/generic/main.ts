@@ -65,7 +65,7 @@ import { MangaWorldAdvancedSearchForm } from "./search";
 import { SeriesGenres } from "./seriesGenres";
 
 type Items = PagedResults<DiscoverSectionItem>;
-type RatedCard<T> = T & { contentRating: ContentRating };
+type RatedCard<T> = T & { contentRating: ContentRating | undefined };
 
 /** Home sections with their setting; "Per te" also needs at least one favourite genre. */
 const SECTIONS: (DiscoverSection & { setting: string; enabledByDefault: boolean })[] = [
@@ -456,13 +456,23 @@ export class MangaWorldSource
     };
   }
 
-  /** Drops hidden series from lists without genres; one still unknown is left out too. */
+  /**
+   * Rates and filters the series of lists without genres. Genres that cannot be read matter
+   * only to users who hide some: for the others the series is shown without a rating.
+   */
   private async rate<T extends SeriesCard>(cards: T[]): Promise<RatedCard<T>[]> {
-    const genres = await this.seriesGenres.resolve(cards.map((card) => card.mangaId));
+    const mustKnow = hiddenGenres().length > 0;
+    const genres = await this.seriesGenres
+      .resolve(cards.map((card) => card.mangaId))
+      .catch((error: unknown) => {
+        if (mustKnow) throw error;
+        return new Map<string, string[]>();
+      });
     return cards.flatMap((card) => {
       const known = genres.get(card.mangaId);
-      const contentRating = known && visibleRating(known, card.type);
-      return contentRating ? [{ ...card, contentRating }] : [];
+      const contentRating = visibleRating(known ?? [], card.type);
+      if (!contentRating || (!known && mustKnow)) return [];
+      return [{ ...card, contentRating: known && contentRating }];
     });
   }
 

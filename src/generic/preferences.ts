@@ -4,7 +4,7 @@
 
 import { ContentRating } from "@paperback/types";
 
-/** Genres hidden by "Nascondi contenuti 18+", as the site's own slugs. */
+/** Genres that make a series 18+, as the site's own slugs. */
 const ADULT_GENRES = ["adulti", "doujinshi", "hentai", "lolicon", "shotacon", "smut"];
 const MATURE_GENRE = "maturo";
 
@@ -28,13 +28,8 @@ function listSetting(key: string): string[] {
   return (Application.getState(key) as string[] | undefined) ?? [];
 }
 
-export function hideAdultContent(): boolean {
-  return (Application.getState("hide_migrated_adult_content") as boolean | undefined) ?? true;
-}
-
-/** Every genre the user does not want to see, for the site's own `exclude` filter. */
 export function hiddenGenres(): string[] {
-  return [...new Set([...listSetting("hide_tags"), ...(hideAdultContent() ? ADULT_GENRES : [])])];
+  return listSetting("hide_tags");
 }
 
 export function isGenreHidden(genre: string): boolean {
