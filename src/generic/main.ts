@@ -4,17 +4,17 @@
 
 import {
   BasicRateLimiter,
-  ContentRating,
   DiscoverSectionType,
-  Form,
   type AdvancedSearchForm,
   type Chapter,
   type ChapterDetails,
   type ChapterProviding,
+  type ContentRating,
   type DiscoverSection,
   type DiscoverSectionItem,
   type DiscoverSectionProviding,
   type Extension,
+  type Form,
   type MangaProviding,
   type PagedResults,
   type SearchQuery,
@@ -25,40 +25,117 @@ import {
   type SourceManga,
 } from "@paperback/types";
 
+import { INFO_SYMBOLS, detailInfo, infoItems, shortSummary } from "../common/discover";
+import { filters } from "./filters";
 import { Forms } from "./forms";
+import type {
+  ArchivePage,
+  HomePage,
+  MangaMetadata,
+  MangaWorldSearchMetadata,
+  OptionItem,
+  SeriesCard,
+  SeriesPage,
+  TrendingChapter,
+} from "./models";
+import { MainInterceptor, Requests, type ArchiveQuery } from "./network";
 import {
-  parseChapterDetailsHtml,
-  parseChaptersHtml,
-  parseHeroDiscoverHtml,
-  parseMangaDetailsHtml,
-  parseSearchHtml,
-  parseSimpleDiscoverHtml,
-} from "./htmlFallbacks";
-import type { Genre, Manga, MangaMetadata, MangaWorldSearchMetadata, WindowEntry } from "./models";
-import { MainInterceptor, Requests } from "./network";
-import { Parsers } from "./parsers";
+  PageFormatError,
+  parseArchive,
+  parseFeedGenres,
+  parseHome,
+  parseReader,
+  parseSeries,
+} from "./parsers";
 import {
+  ARCHIVE_CACHE_SECONDS,
   HOME_CACHE_SECONDS,
   MANGA_CACHE_SECONDS,
   READER_CACHE_SECONDS,
   getFavoriteGenres,
+  hiddenGenres,
+  hiddenTypes,
+  isGenreHidden,
+  isTypeHidden,
   orderExploreFilters,
-  isMigratedAdultGenreHidden,
+  ratingOf,
+  visibleRating,
 } from "./preferences";
 import { MangaWorldAdvancedSearchForm } from "./search";
-import { filter, jsonParser, tags, types } from "./utils";
+import { SeriesGenres } from "./seriesGenres";
 
-export { filter, jsonParser, tags, types } from "./utils";
+type Items = PagedResults<DiscoverSectionItem>;
+type RatedCard<T> = T & { contentRating: ContentRating };
 
-export interface GenericParams {
-  name: string;
-  domain: string;
-  contentRating: ContentRating;
-  parser?: Parsers;
-  requestManager?: Requests;
-}
+/** Home sections with their setting; "Per te" also needs at least one favourite genre. */
+const SECTIONS: (DiscoverSection & { setting: string; enabledByDefault: boolean })[] = [
+  {
+    id: "popular_section",
+    title: "In tendenza",
+    subtitle: "I capitoli più letti",
+    type: DiscoverSectionType.featured,
+    setting: "popular_section_enabled",
+    enabledByDefault: true,
+  },
+  {
+    id: "updated_section",
+    title: "Ultimi capitoli",
+    subtitle: "Ultimi capitoli pubblicati",
+    type: DiscoverSectionType.chapterUpdates,
+    setting: "update_section_enabled",
+    enabledByDefault: true,
+  },
+  {
+    id: "new_fav_type_section",
+    title: "Per te",
+    subtitle: "Nuove aggiunte dei tuoi generi preferiti",
+    type: DiscoverSectionType.simpleCarousel,
+    setting: "fav_section_enabled",
+    enabledByDefault: true,
+  },
+  {
+    id: "new_manga_section",
+    title: "Nuove aggiunte",
+    subtitle: "Le serie aggiunte più di recente",
+    type: DiscoverSectionType.simpleCarousel,
+    setting: "new_section_enabled",
+    enabledByDefault: true,
+  },
+  {
+    id: "mese_section",
+    title: "Più letti del mese",
+    subtitle: "I più letti del mese su MangaWorld",
+    type: DiscoverSectionType.prominentCarousel,
+    setting: "mese_section_enabled",
+    enabledByDefault: true,
+  },
+  {
+    id: "most_read_section",
+    title: "Più letti",
+    subtitle: "I titoli più popolari",
+    type: DiscoverSectionType.simpleCarousel,
+    setting: "most_read_section_enabled",
+    enabledByDefault: false,
+  },
+  {
+    id: "type_section",
+    title: "Esplora per tipologia",
+    subtitle: "Manga, manhwa, manhua e altro",
+    type: DiscoverSectionType.genres,
+    setting: "type_section_enabled",
+    enabledByDefault: true,
+  },
+  {
+    id: "genre_section",
+    title: "Esplora per genere",
+    subtitle: "Trova nuovi titoli per genere",
+    type: DiscoverSectionType.genres,
+    setting: "genre_section_enabled",
+    enabledByDefault: true,
+  },
+];
 
-export abstract class MangaWorldGeneric
+export class MangaWorldSource
   implements
     SettingsFormProviding,
     Extension,
@@ -67,28 +144,19 @@ export abstract class MangaWorldGeneric
     ChapterProviding,
     DiscoverSectionProviding
 {
-  readonly name: string;
-  public base_url = "";
-  public defaultContentRating = ContentRating.EVERYONE;
-  parser: Parsers;
-  requestManager: Requests;
-  mainRateLimiter: BasicRateLimiter;
-  mainInterceptor: MainInterceptor;
+  readonly requestManager: Requests;
+  readonly mainInterceptor: MainInterceptor;
+  // Paperback keeps one interceptor per ID: limiter and interceptor need different ones.
+  readonly mainRateLimiter = new BasicRateLimiter("rateLimiter", {
+    numberOfRequests: 5,
+    bufferInterval: 1,
+    ignoreImages: true,
+  });
+  private readonly seriesGenres = new SeriesGenres((mangaId) => this.fetchGenres(mangaId));
 
-  protected constructor(params: GenericParams) {
-    this.name = params.name;
-    this.base_url = params.domain;
-    this.defaultContentRating = params.contentRating ?? ContentRating.EVERYONE;
-    this.parser = params.parser ?? new Parsers();
-    this.requestManager = params.requestManager ?? new Requests();
-    // Paperback keeps one interceptor per ID: sharing "main" with the interceptor below
-    // would replace the limiter, leaving every request unthrottled.
-    this.mainRateLimiter = new BasicRateLimiter("rateLimiter", {
-      numberOfRequests: 5,
-      bufferInterval: 1,
-      ignoreImages: true,
-    });
-    this.mainInterceptor = new MainInterceptor("main");
+  constructor(readonly baseUrl: string) {
+    this.requestManager = new Requests(baseUrl);
+    this.mainInterceptor = new MainInterceptor("main", baseUrl);
   }
 
   async initialise(): Promise<void> {
@@ -96,17 +164,31 @@ export abstract class MangaWorldGeneric
     this.mainInterceptor.registerInterceptor();
   }
 
+  // Settings and search
+
+  async loadFilters(force = false): Promise<void> {
+    // Through `page` so that sections loading together share one request.
+    const url = `${this.baseUrl}/archive`;
+    await filters.load(() => this.requestManager.page(url, 0, (html) => html), force);
+  }
+
   async getSettingsForm(): Promise<Form> {
     // The form holds the connection check: it opens even when the site gives no filters.
-    await filter.populateFilter(this).catch(() => {});
+    await this.loadFilters().catch(() => {});
     return new Forms(this);
   }
 
   async getAdvancedSearchForm(
     query: SearchQuery<MangaWorldSearchMetadata>,
   ): Promise<AdvancedSearchForm> {
-    await filter.populateFilter(this);
+    await this.loadFilters();
     return new MangaWorldAdvancedSearchForm(query);
+  }
+
+  async getSortingOptions(): Promise<SortingOption[]> {
+    // Sorting is optional: a site that does not answer must not block the search.
+    await this.loadFilters().catch(() => {});
+    return filters.sorts.map((item) => ({ id: item.id, label: item.value }));
   }
 
   async getSearchResults(
@@ -114,323 +196,343 @@ export abstract class MangaWorldGeneric
     metadata: MangaMetadata | undefined,
     sorting: SortingOption | undefined,
   ): Promise<PagedResults<SearchResultItem>> {
-    const page = metadata?.page ?? 1;
-    const { url, excluded } = this.requestManager.constructSearchRequestURL(
-      page,
-      query,
-      sorting,
-      this,
-    );
-    const html = await this.requestManager.getSearchResultsRequests(url);
+    const { genres = {}, types = {}, status, year } = query.metadata ?? {};
+    const withState = (choices: Record<string, string>, state: string) =>
+      Object.keys(choices).filter((id) => choices[id] === state);
 
-    try {
-      const entries = jsonParser.getWindowEntry(html);
-      const cards = this.parser
-        .parsePage(this, entries)
-        .filter(
-          (item) =>
-            !this.hiddenManga(item.tags, item.type) &&
-            !tags.excludedTags(item.tags, excluded.generi) &&
-            !types.excludedTypes(item.type, excluded.tipi),
-        );
-      const items: SearchResultItem[] = cards.map((item) => ({
-        mangaId: item.id,
-        imageUrl: item.image,
-        title: item.title,
-        subtitle: item.authors || item.type,
-        contentRating: item.adult ? ContentRating.ADULT : this.rating(item.tags),
-      }));
-      const searchInfo = entries.find((entry) => entry.kind === "searchInfo");
-      const hasMore = searchInfo ? page < searchInfo.data.totalPages : items.length > 0;
-      return { items, metadata: hasMore ? { page: page + 1 } : undefined };
-    } catch {
-      return parseSearchHtml(html, this, metadata, excluded);
-    }
+    const { items, metadata: next } = await this.archive(metadata, {
+      title: query.title.toString(),
+      genres: withState(genres, "included"),
+      excludedGenres: withState(genres, "excluded"),
+      types: withState(types, "included"),
+      excludedTypes: withState(types, "excluded"),
+      status,
+      year,
+      sort: sorting?.id,
+    });
+    return {
+      items: items.map((card) => ({
+        mangaId: card.mangaId,
+        imageUrl: this.listCover(card.image),
+        title: card.title,
+        subtitle: card.authors || card.type,
+        contentRating: card.contentRating,
+      })),
+      metadata: next,
+    };
   }
 
-  async getMangaDetails(mangaId: string): Promise<SourceManga> {
-    const url = `${this.base_url}/manga/${mangaId}`;
-    const html = await this.requestManager.fetchText(url, MANGA_CACHE_SECONDS);
+  // Series, chapters and reader
 
-    try {
-      return this.parser.parseMangaDetails(jsonParser.getWindowEntry(html), mangaId, url, this);
-    } catch {
-      return parseMangaDetailsHtml(html, mangaId, url, this);
-    }
+  async getMangaDetails(mangaId: string): Promise<SourceManga> {
+    const page = await this.series(mangaId);
+    const { facts } = page;
+    return {
+      mangaId,
+      mangaInfo: {
+        primaryTitle: page.title,
+        secondaryTitles: page.alternativeTitles,
+        thumbnailUrl: page.image,
+        synopsis: page.synopsis,
+        author: facts.autore ?? "",
+        artist: facts.artista ?? "",
+        status: facts.stato ?? "",
+        contentRating: ratingOf(page.genres.map((genre) => genre.id)),
+        tagGroups: [{ id: "genres", title: "Generi", tags: page.genres }],
+        additionalInfo: detailInfo({
+          Fansub: fansubOf(page),
+          Tipologia: facts.tipo,
+          Anno: facts["anno di uscita"],
+          Visualizzazioni: facts.visualizzazioni,
+          Lingua: "Italiano 🇮🇹",
+        }),
+        shareUrl: this.seriesUrl(mangaId),
+      },
+    };
   }
 
   async getChapters(sourceManga: SourceManga): Promise<Chapter[]> {
-    const url = `${this.base_url}/manga/${sourceManga.mangaId}`;
-    const html = await this.requestManager.fetchText(url, MANGA_CACHE_SECONDS);
-
-    try {
-      const chapters = this.parser.parseChapters(jsonParser.getWindowEntry(html), sourceManga);
-      if (chapters.length > 0) return chapters;
-    } catch {
-      // Fall back to the visible chapter list when MangaWorld changes its JSON payload.
-    }
-
-    return parseChaptersHtml(html, sourceManga);
+    const page = await this.series(sourceManga.mangaId);
+    const version = fansubOf(page);
+    return page.chapters.map((chapter): Chapter => {
+      const volume = firstNumber(chapter.volume);
+      return {
+        chapterId: chapter.chapterId,
+        sourceManga,
+        langCode: "it",
+        chapNum: firstNumber(chapter.name) ?? 0,
+        // Paperback shows the number already: "Capitolo 356" alone is not a title.
+        title: /^capitolo\s*\d+(?:[.,]\d+)?$/iu.test(chapter.name) ? "" : chapter.name,
+        version,
+        ...(volume === undefined ? {} : { volume }),
+        ...(chapter.publishDate ? { publishDate: chapter.publishDate } : {}),
+      };
+    });
   }
 
   async getChapterDetails(chapter: Chapter): Promise<ChapterDetails> {
-    const mangaUrl = `${this.base_url}/manga/${chapter.sourceManga.mangaId}`;
-    const mangaHtml = await this.requestManager.fetchText(mangaUrl, MANGA_CACHE_SECONDS);
-
-    try {
-      const details = this.parser.parseChapterDetails(
-        jsonParser.getWindowEntry(mangaHtml),
-        chapter.chapterId,
-      );
-      if (!("pages" in details) || details.pages.length > 0) return details;
-    } catch {
-      // Fall through to the actual reader page.
-    }
-
-    // The default reader shows one page per request; `style=list` has every page.
-    const readerUrl = `${mangaUrl}/read/${chapter.chapterId}?style=list`;
-    const readerHtml = await this.requestManager.fetchText(readerUrl, READER_CACHE_SECONDS);
-    return parseChapterDetailsHtml(readerHtml, chapter, this);
+    const { mangaId } = chapter.sourceManga;
+    // `style=list` is the site's own address for the reader with every page.
+    const url = `${this.seriesUrl(mangaId)}/read/${chapter.chapterId}?style=list`;
+    const pages = await this.requestManager.page(url, READER_CACHE_SECONDS, parseReader);
+    return { id: chapter.chapterId, mangaId, pages };
   }
 
+  // Home
+
   async getDiscoverSections(): Promise<DiscoverSection[]> {
-    const sections: DiscoverSection[] = [];
-
-    if ((Application.getState("popular_section_enabled") as boolean) ?? true) {
-      sections.push({
-        id: "popular_section",
-        title: "In tendenza",
-        subtitle: "I capitoli più letti",
-        type: DiscoverSectionType.featured,
-      });
-    }
-    if ((Application.getState("update_section_enabled") as boolean) ?? true) {
-      sections.push({
-        id: "updated_section",
-        title: "Ultimi capitoli",
-        subtitle: "Ultimi capitoli pubblicati",
-        type: DiscoverSectionType.chapterUpdates,
-      });
-    }
-    if (
-      getFavoriteGenres().length > 0 &&
-      ((Application.getState("fav_section_enabled") as boolean) ?? true)
-    ) {
-      sections.push({
-        id: "new_fav_type_section",
-        title: "Per te",
-        subtitle: "Nuove aggiunte dei tuoi generi preferiti",
-        type: DiscoverSectionType.simpleCarousel,
-      });
-    }
-    if ((Application.getState("new_section_enabled") as boolean) ?? true) {
-      sections.push({
-        id: "new_manga_section",
-        title: "Nuove aggiunte",
-        subtitle: "Le serie aggiunte più di recente",
-        type: DiscoverSectionType.simpleCarousel,
-      });
-    }
-    if ((Application.getState("mese_section_enabled") as boolean) ?? true) {
-      sections.push({
-        id: "mese_section",
-        title: "Più letti del mese",
-        subtitle: "I più letti del mese su MangaWorld",
-        type: DiscoverSectionType.prominentCarousel,
-      });
-    }
-    if ((Application.getState("most_read_section_enabled") as boolean) ?? false) {
-      sections.push({
-        id: "most_read_section",
-        title: "Più letti",
-        subtitle: "I titoli più popolari",
-        type: DiscoverSectionType.simpleCarousel,
-      });
-    }
-    if ((Application.getState("type_section_enabled") as boolean) ?? true) {
-      sections.push({
-        id: "type_section",
-        title: "Esplora per tipologia",
-        subtitle: "Manga, manhwa, manhua e altro",
-        type: DiscoverSectionType.genres,
-      });
-    }
-    if ((Application.getState("genre_section_enabled") as boolean) ?? true) {
-      sections.push({
-        id: "genre_section",
-        title: "Esplora per genere",
-        subtitle: "Trova nuovi titoli per genere",
-        type: DiscoverSectionType.genres,
-      });
-    }
-
-    return sections;
+    return SECTIONS.filter(
+      ({ id, setting, enabledByDefault }) =>
+        ((Application.getState(setting) as boolean | undefined) ?? enabledByDefault) &&
+        (id !== "new_fav_type_section" || getFavoriteGenres().length > 0),
+    ).map(({ id, title, subtitle, type }) => ({ id, title, subtitle, type }));
   }
 
   async getDiscoverSectionItems(
     section: DiscoverSection,
     metadata: MangaMetadata | undefined,
-  ): Promise<PagedResults<DiscoverSectionItem>> {
+  ): Promise<Items> {
     switch (section.id) {
       case "popular_section":
-      case "mese_section":
-        return this.getHeroSection(section.id);
+        return this.trendingSection();
       case "updated_section":
-        return this.getUpdatedSection(metadata);
+        return this.latestSection(metadata);
+      case "mese_section":
+        return this.monthSection();
       case "most_read_section":
-        return this.getArchiveSection("most_read", metadata, false);
+        return this.archiveSection(metadata, { sort: "most_read" });
       case "new_manga_section":
-        return this.getArchiveSection("newest", metadata, false);
+        return this.archiveSection(metadata, { sort: "newest" });
       case "new_fav_type_section":
-        return this.getArchiveSection("newest", metadata, true);
+        return this.archiveSection(metadata, { sort: "newest", genres: getFavoriteGenres() });
       case "type_section":
-        return this.getTypeSection();
+        await this.loadFilters();
+        return exploreSection(filters.types, ["Manga", "Manhwa", "Manhua"], "types");
       case "genre_section":
-        return this.getGenreSection();
+        await this.loadFilters();
+        return exploreSection(filters.genres, ["Azione", "Avventura", "Fantasy"], "genres");
       default:
         return { items: [] };
     }
   }
 
-  protected hiddenManga(genreSlugs: string[], type: string): boolean {
-    return (
-      tags.blacklistedTags(genreSlugs) ||
-      genreSlugs.some((genre) => isMigratedAdultGenreHidden(genre)) ||
-      (type.length > 0 && types.blacklistedType(type))
-    );
-  }
-
-  protected rating(genreNames: string[]): ContentRating {
-    return this.defaultContentRating === ContentRating.ADULT
-      ? ContentRating.ADULT
-      : tags.getRating(genreNames);
-  }
-
-  /**
-   * Home payload mangas (trending, latest chapters) list genre IDs only; the global entry
-   * maps them to slug and name. Returns undefined when the user's settings hide the manga.
-   */
-  homeContentRating(manga: Manga, entries: WindowEntry[]): ContentRating | undefined {
-    const global = entries.find((entry) => entry.kind === "global");
-    const genreById = new Map(
-      (global?.data.globalData.genres ?? []).flatMap((genre) =>
-        genre._id ? [[genre._id, genre] as const] : [],
-      ),
-    );
-    const genres = ((manga.genres ?? []) as (Genre | string)[]).flatMap((genre) => {
-      const resolved = typeof genre === "string" ? genreById.get(genre) : genre;
-      return resolved ? [resolved] : [];
-    });
-    if (
-      this.hiddenManga(
-        genres.map((genre) => genre.slug),
-        manga.typeT ?? "",
-      )
-    )
-      return undefined;
-    return manga.vm18 ? ContentRating.ADULT : this.rating(genres.map((genre) => genre.name));
-  }
-
-  /**
-   * HTML fallback for "In tendenza" and "Più letti del mese". The JSON payload is read by
-   * MangaWorld's own override, which resolves genre IDs and merges repeated series.
-   */
-  protected async getHeroSection(
-    id: "popular_section" | "mese_section",
-  ): Promise<PagedResults<DiscoverSectionItem>> {
-    const html = await this.requestManager.fetchText(this.base_url, HOME_CACHE_SECONDS);
-    return parseHeroDiscoverHtml(html, this, id === "popular_section" ? "featured" : "prominent");
-  }
-
-  private async getUpdatedSection(
-    metadata: MangaMetadata | undefined,
-  ): Promise<PagedResults<DiscoverSectionItem>> {
-    try {
-      return await this.parser.parseChapterUpdateSection(metadata ?? {}, this);
-    } catch {
-      const page = metadata?.page ?? 1;
-      const url = page === 1 ? this.base_url : `${this.base_url}/?page=${page}`;
-      const html = await this.requestManager.fetchText(url, page === 1 ? HOME_CACHE_SECONDS : 5);
-      return parseSimpleDiscoverHtml(html, this, metadata);
+  private async trendingSection(): Promise<Items> {
+    const { trending } = await this.home();
+    // The most read chapters often include runs of the same series (One Piece 28, 29, 30…):
+    // show each series once, with the chapters it is trending for.
+    const groups = new Map<string, TrendingChapter[]>();
+    for (const item of required(trending, "capitoli di tendenza non riconosciuti")) {
+      groups.set(item.mangaId, [...(groups.get(item.mangaId) ?? []), item]);
     }
+    return {
+      items: [...groups.values()].flatMap((chapters): DiscoverSectionItem[] => {
+        const card = chapters[0]!;
+        const contentRating = visibleRating(card.genres, card.type);
+        if (!contentRating) return [];
+        return [
+          {
+            type: "featuredCarouselItem",
+            mangaId: card.mangaId,
+            imageUrl: this.listCover(card.image),
+            title: card.title,
+            supertitle: trendingChapters(chapters.map((item) => item.chapter)),
+            summary: shortSummary(card.summary),
+            infoItems: infoItems(
+              { symbol: INFO_SYMBOLS.type, text: card.type },
+              { symbol: INFO_SYMBOLS.status, text: card.status },
+            ),
+            contentRating,
+          },
+        ];
+      }),
+    };
   }
 
-  private async getArchiveSection(
-    sort: "most_read" | "newest",
-    metadata: MangaMetadata | undefined,
-    favorites: boolean,
-  ): Promise<PagedResults<DiscoverSectionItem>> {
+  private async latestSection(metadata: MangaMetadata | undefined): Promise<Items> {
     const page = metadata?.page ?? 1;
-    const html =
-      sort === "most_read"
-        ? await this.requestManager.parsePopularSectionRequests(page, this)
-        : await this.requestManager.parseLastMangaAddedTagsSectionRequests(page, this, favorites);
+    const { latest, hasNextPage } = await this.home(page);
+    const cards = await this.rate(required(latest, "ultimi capitoli non riconosciuti"));
+    return {
+      items: cards.map((card) => ({
+        type: "chapterUpdatesCarouselItem",
+        mangaId: card.mangaId,
+        chapterId: card.chapterId,
+        imageUrl: this.smallCover(card.image),
+        title: card.title,
+        subtitle: card.chapter,
+        contentRating: card.contentRating,
+      })),
+      metadata: hasNextPage ? { page: page + 1 } : undefined,
+    };
+  }
 
-    try {
-      const entries = jsonParser.getWindowEntry(html);
-      const cards = this.parser
-        .parsePage(this, entries)
-        .filter((item) => !this.hiddenManga(item.tags, item.type));
-      const items: DiscoverSectionItem[] = cards.map((item) => ({
+  private async monthSection(): Promise<Items> {
+    const { month } = await this.home();
+    const cards = await this.rate(required(month, "classifica del mese non riconosciuta"));
+    return {
+      items: cards.map((card) => ({
+        type: "prominentCarouselItem",
+        mangaId: card.mangaId,
+        imageUrl: this.listCover(card.image),
+        title: card.title,
+        subtitle: [card.type, card.reads && `${card.reads} letture`].filter(Boolean).join(" · "),
+        contentRating: card.contentRating,
+      })),
+    };
+  }
+
+  private async archiveSection(
+    metadata: MangaMetadata | undefined,
+    query: ArchiveQuery,
+  ): Promise<Items> {
+    const { items, metadata: next } = await this.archive(metadata, query);
+    return {
+      items: items.map((card) => ({
         type: "simpleCarouselItem",
-        mangaId: item.id,
-        imageUrl: item.image,
-        title: item.title,
-        subtitle: item.type,
-        contentRating: item.adult ? ContentRating.ADULT : this.rating(item.tags),
-      }));
-      const searchInfo = entries.find((entry) => entry.kind === "searchInfo");
-      const hasMore = searchInfo ? page < searchInfo.data.totalPages : items.length > 0;
-      return { items, metadata: hasMore ? { page: page + 1 } : undefined };
-    } catch {
-      return parseSimpleDiscoverHtml(html, this, metadata);
+        mangaId: card.mangaId,
+        imageUrl: this.listCover(card.image),
+        title: card.title,
+        subtitle: card.type,
+        contentRating: card.contentRating,
+      })),
+      metadata: next,
+    };
+  }
+
+  // Pages
+
+  private seriesUrl(mangaId: string): string {
+    return `${this.baseUrl}/manga/${mangaId}`;
+  }
+
+  /** One request and one read for the details and the chapters of a series. */
+  private async series(mangaId: string): Promise<SeriesPage> {
+    return this.requestManager.page(this.seriesUrl(mangaId), MANGA_CACHE_SECONDS, parseSeries);
+  }
+
+  private async home(page = 1): Promise<HomePage> {
+    const url = page === 1 ? this.baseUrl : `${this.baseUrl}/?page=${page}`;
+    const home = await this.requestManager.page(url, HOME_CACHE_SECONDS, parseHome);
+    for (const { mangaId, genres } of home.trending) this.seriesGenres.learn(mangaId, genres);
+    return home;
+  }
+
+  /**
+   * Archive results without the hidden series. Exclusions are made by the site, so that pages
+   * stay full; the check on every card is what guarantees them.
+   */
+  private async archive(
+    metadata: MangaMetadata | undefined,
+    { excludedTypes = [], ...query }: ArchiveQuery & { excludedTypes?: string[] },
+  ): Promise<PagedResults<RatedCard<ArchivePage["cards"][number]>>> {
+    const page = metadata?.page ?? 1;
+    const excludedGenres = [...new Set([...(query.excludedGenres ?? []), ...hiddenGenres()])];
+    const url = this.requestManager.archiveUrl(page, {
+      ...query,
+      excludedGenres,
+      types: allowedTypes(query.types ?? [], [...excludedTypes, ...hiddenTypes()]),
+    });
+    const result = await this.requestManager.page(url, ARCHIVE_CACHE_SECONDS, parseArchive);
+    if (page === 1 && result.total > 0)
+      required(result.cards, "elenco delle serie non riconosciuto");
+    // Without genres every 18+ series would pass for one suitable for everyone.
+    if (result.cards.length >= 5) {
+      required(
+        result.cards.flatMap((card) => card.genres),
+        "generi delle serie non riconosciuti",
+      );
     }
-  }
 
-  private async getTypeSection(): Promise<PagedResults<DiscoverSectionItem>> {
-    await filter.populateFilter(this);
     return {
-      items: orderExploreFilters(filter.getMangaTypeFilter(), ["Manga", "Manhwa", "Manhua"])
-        .filter((item) => !types.blacklistedType(item.id))
-        .filter((item) => !isMigratedAdultGenreHidden(item.id))
-        .map((item) => ({
-          type: "genresCarouselItem" as const,
-          name: item.value,
-          searchQuery: {
-            title: "",
-            metadata: { types: { [item.id]: "included" as const } },
-          },
-          contentRating: ContentRating.EVERYONE,
-        })),
+      items: result.cards.flatMap((card) => {
+        this.seriesGenres.learn(card.mangaId, card.genres);
+        const contentRating = visibleRating(card.genres, card.type);
+        const excluded =
+          card.genres.some((genre) => excludedGenres.includes(genre)) ||
+          excludedTypes.includes(card.type.toLowerCase());
+        return contentRating && !excluded ? [{ ...card, contentRating }] : [];
+      }),
+      metadata: result.hasNextPage ? { page: page + 1 } : undefined,
     };
   }
 
-  private async getGenreSection(): Promise<PagedResults<DiscoverSectionItem>> {
-    await filter.populateFilter(this);
-    return {
-      items: orderExploreFilters(filter.getGenreFilter(), ["Azione", "Avventura", "Fantasy"])
-        .filter((item) => !tags.blacklistedTags([item.id]))
-        .filter(
-          (item) => !isMigratedAdultGenreHidden(item.id) && !isMigratedAdultGenreHidden(item.value),
-        )
-        .map((item) => ({
-          type: "genresCarouselItem" as const,
-          name: item.value,
-          searchQuery: {
-            title: "",
-            metadata: { genres: { [item.id]: "included" as const } },
-          },
-          contentRating: this.rating([item.value]),
-        })),
-    };
+  /** Drops hidden series from lists without genres; one still unknown is left out too. */
+  private async rate<T extends SeriesCard>(cards: T[]): Promise<RatedCard<T>[]> {
+    const genres = await this.seriesGenres.resolve(cards.map((card) => card.mangaId));
+    return cards.flatMap((card) => {
+      const known = genres.get(card.mangaId);
+      const contentRating = known && visibleRating(known, card.type);
+      return contentRating ? [{ ...card, contentRating }] : [];
+    });
   }
 
-  async getSortingOptions(): Promise<SortingOption[]> {
-    // Without sort orders the search still works, with the site's default one.
-    await filter.populateFilter(this).catch(() => {});
-    return filter.getOrderFilter().map((item) => ({
-      id: item.id,
-      label: item.value,
-    }));
+  private async fetchGenres(mangaId: string): Promise<string[]> {
+    const feed = `${this.baseUrl}/rss/manga/${mangaId.split("/")[0]}.xml`;
+    const genres = await this.requestManager.page(feed, 0, parseFeedGenres).catch(() => undefined);
+    return genres ?? (await this.series(mangaId)).genres.map((genre) => genre.id);
   }
+
+  // Covers
+
+  /** Covers are the site's originals, except animated GIFs: one alone can weigh 8 MB. */
+  private listCover(url: string): string {
+    return /\.gif(?:\?|$)/iu.test(url) ? this.smallCover(url) : url;
+  }
+
+  /** The site's own 240×360 copy of a cover, right for the small list of latest chapters. */
+  private smallCover(url: string): string {
+    const path = url.match(/^https:\/\/cdn\.[^/]+\/((?:mangas|volumes)\/.+)$/u)?.[1];
+    return path ? `${this.baseUrl}/thumbs/card/${path}` : url;
+  }
+}
+
+/** An empty list where the site always has one means that the page has changed. */
+function required<T>(list: T[], problem: string): T[] {
+  if (list.length === 0) throw new PageFormatError(problem);
+  return list;
+}
+
+/** The site can only include types: excluding some means asking for all the others. */
+function allowedTypes(included: string[], excluded: string[]): string[] {
+  if (excluded.length === 0) return included;
+  const wanted = included.length > 0 ? included : filters.typeIds();
+  const allowed = wanted.filter((type) => !excluded.includes(type));
+  return allowed.length > 0 ? allowed : included;
+}
+
+function exploreSection(options: OptionItem[], first: string[], field: "genres" | "types"): Items {
+  return {
+    items: orderExploreFilters(options, first)
+      // "Doujinshi" is both a genre and a type: hiding one hides both tiles.
+      .filter((item) => !isGenreHidden(item.id) && !isTypeHidden(item.id))
+      .map((item) => ({
+        type: "genresCarouselItem",
+        name: item.value,
+        searchQuery: { title: "", metadata: { [field]: { [item.id]: "included" } } },
+        contentRating: ratingOf([item.id]),
+      })),
+  };
+}
+
+function fansubOf(page: SeriesPage): string {
+  return page.facts.fansub || "Ufficiale";
+}
+
+/** "Capitolo 28.5" → 28.5, "Volume 03" → 3; undefined for names without a number ("Oneshot"). */
+function firstNumber(name: string): number | undefined {
+  const match = name.match(/\d+(?:[.,]\d+)?/u)?.[0];
+  return match === undefined ? undefined : Number(match.replace(",", "."));
+}
+
+/** "Capitolo 31"; a run of chapters reads "Capitoli 28–32"; others "Capitolo 5 e altri 2". */
+export function trendingChapters(names: string[]): string {
+  const [first = ""] = names;
+  if (names.length < 2) return first;
+  const numbers = names.map((name) => Number(name.match(/\d+(?:\.\d+)?/u)?.[0]));
+  if (numbers.every(Number.isFinite)) {
+    const min = Math.min(...numbers);
+    const max = Math.max(...numbers);
+    if (max - min === names.length - 1) return `Capitoli ${min}–${max}`;
+  }
+  return `${first} e altri ${names.length - 1}`;
 }

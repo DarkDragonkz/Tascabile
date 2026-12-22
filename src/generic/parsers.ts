@@ -2,211 +2,282 @@
 /* Copyright © 2026 Inkdex */
 /* Modifications Copyright © 2026 DarkDragonkz */
 
-import {
-  ContentRating,
-  type Chapter,
-  type ChapterDetails,
-  type ChapterUpdatesCarouselItem,
-  type DiscoverSectionItem,
-  type SourceManga,
-  type TagSection,
-} from "@paperback/types";
+// Pages of the MangaWorld site rebuilt in December 2026. Plain data only: settings, ratings
+// and Paperback items are handled in `main.ts`.
+import * as cheerio from "cheerio";
 
-import { detailInfo, formatCountIt } from "../common/discover";
-import type { MangaWorldGeneric } from "./main";
-import type { MangaChapterList, MangaMetadata, WindowEntry } from "./models";
-import { HOME_CACHE_SECONDS } from "./preferences";
-import { jsonParser, tags } from "./utils";
+import type {
+  ArchivePage,
+  HomePage,
+  OptionItem,
+  SeriesCard,
+  SeriesChapter,
+  SeriesPage,
+} from "./models";
+import { normalizeFilterValue } from "./preferences";
 
-export class Parsers {
-  private normalizeCoverUrl(source: MangaWorldGeneric, imageT?: string, image?: string): string {
-    const rawUrl = imageT && imageT.trim().length > 0 ? imageT : (image ?? "");
-    const trimmedUrl = rawUrl.trim();
-    if (trimmedUrl.length === 0) return "";
-    if (trimmedUrl.startsWith("http://") || trimmedUrl.startsWith("https://")) return trimmedUrl;
-    if (trimmedUrl.startsWith("//")) return `https:${trimmedUrl}`;
+type Selection = ReturnType<cheerio.CheerioAPI>;
 
-    const baseUrl = source.base_url.replace(/\/+$/u, "");
-    const path = trimmedUrl.replace(/^\/+/, "");
-    return `${baseUrl}/${path}`;
-  }
+const MONTHS =
+  "gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre";
 
-  parseMangaDetails(
-    mangaInfo: WindowEntry[],
-    mangaId: string,
-    shareURL: string,
-    source: MangaWorldGeneric,
-  ): SourceManga {
-    const entry = mangaInfo.find((item) => item.kind === "manga");
-    if (!entry) {
-      throw new Error("Nessun dato manga trovato nel JSON");
-    }
-
-    const parsed = entry.data.manga;
-    const tagsArray = jsonParser.mapGenresToTags(parsed.genres);
-    const rating =
-      source.defaultContentRating === ContentRating.ADULT || parsed.vm18
-        ? ContentRating.ADULT
-        : tags.getRating(parsed.genres?.map((genre) => genre.name) ?? []);
-
-    const tagSections: TagSection[] = [{ id: "genres", title: "Generi", tags: tagsArray }];
-    return {
-      mangaId,
-      mangaInfo: {
-        artist: parsed.artist.join(", "),
-        thumbnailUrl: this.normalizeCoverUrl(source, parsed.imageT, parsed.image),
-        synopsis: parsed.trama,
-        primaryTitle: parsed.title ?? "",
-        contentRating: rating,
-        status: parsed.statusT,
-        author: parsed.author.join(", "),
-        tagGroups: tagSections,
-        secondaryTitles: parsed.extraTitles ?? [],
-        additionalInfo: detailInfo({
-          Fansub: parsed.fansub?.name ?? "Ufficiale",
-          Tipologia: parsed.typeT,
-          Anno: parsed.year ? String(parsed.year) : undefined,
-          Visualizzazioni: parsed.totViews ? formatCountIt(parsed.totViews) : undefined,
-          "Su MangaWorld dal": parsed.createdAtT,
-          Lingua: "Italiano 🇮🇹",
-        }),
-        shareUrl: shareURL,
-      },
-    };
-  }
-
-  baseChapterData(chapter: MangaChapterList, sourceManga: SourceManga) {
-    return {
-      chapterId: chapter.id,
-      sourceManga,
-      langCode: "it",
-      chapNum: firstNumber(chapter.name) ?? 0,
-      // Paperback shows the number already: "Capitolo 356" alone is not a title.
-      title:
-        chapter.title?.trim() ||
-        (/^capitolo\s*\d+(?:[.,]\d+)?$/iu.test(chapter.name ?? "") ? "" : (chapter.name ?? "")),
-      // `subs` is the pre-1.0.0-alpha.37 key, still present in saved library entries.
-      version:
-        sourceManga.mangaInfo.additionalInfo?.Fansub ??
-        sourceManga.mangaInfo.additionalInfo?.subs ??
-        "",
-      publishDate: new Date(chapter.createdAt),
-    };
-  }
-
-  parseChapters(items: WindowEntry[], sourceManga: SourceManga): Chapter[] {
-    return items
-      .filter((item) => item.kind === "chapter")
-      .flatMap((item) => {
-        const elements = item.data.pages;
-        const volumeChapters = (elements.volumes ?? []).flatMap((volume) =>
-          volume.chapters.map((chapter) => ({
-            ...this.baseChapterData(chapter, sourceManga),
-            volume: firstNumber(volume.volume.name),
-            additionalInfo: {
-              icon: volume.volume.imageT ?? "",
-              name: volume.volume.name ?? "",
-            },
-          })),
-        );
-        const singleChapters = (elements.singleChapters ?? []).map((chapter) =>
-          this.baseChapterData(chapter, sourceManga),
-        );
-        return [...volumeChapters, ...singleChapters];
-      });
-  }
-
-  parseChapterDetails(json: WindowEntry[], chapterId: string): ChapterDetails {
-    const mangaEntry = json.find((entry) => entry.kind === "manga");
-    const chapterEntry = json.find((entry) => entry.kind === "chapter");
-    if (!mangaEntry || !chapterEntry) {
-      throw new Error("Manga o capitolo non trovati nel JSON");
-    }
-
-    const { slugFolder: slug, id: mangaID } = mangaEntry.data.manga;
-    const { CDN_URL: cdnUrl, pages: pageData } = chapterEntry.data;
-    const info = jsonParser.findChapterData(pageData, chapterId);
-    const pages =
-      info?.pages.map(
-        (page) => `${cdnUrl}/chapters/${slug}-${info.mangaId}/${info.chapterURL}/${page}`,
-      ) ?? [];
-
-    return {
-      id: chapterId,
-      mangaId: mangaID,
-      pages,
-    };
-  }
-
-  /** Archive and search cards; `adult` is MangaWorld's own 18+ flag. */
-  parsePage(
-    source: MangaWorldGeneric,
-    json: WindowEntry[],
-  ): {
-    id: string;
-    title: string;
-    image: string;
-    tags: string[];
-    authors: string;
-    type: string;
-    adult: boolean;
-  }[] {
-    return json
-      .filter((entry) => entry.kind === "search")
-      .flatMap((entry) =>
-        entry.data.mangas.map((manga) => ({
-          id: `${manga.linkId}/${manga.slug}`,
-          title: manga.title ?? "",
-          image: this.normalizeCoverUrl(source, manga.imageT, manga.image),
-          tags: manga.genres?.map((genre) => genre.slug) ?? [],
-          authors: manga.author?.join(", ") ?? "",
-          type: manga.typeT ?? "",
-          adult: manga.vm18 === true,
-        })),
-      );
-  }
-
-  async parseChapterUpdateSection(
-    metadata: MangaMetadata,
-    source: MangaWorldGeneric,
-  ): Promise<{ items: DiscoverSectionItem[]; metadata: MangaMetadata | undefined }> {
-    const page = metadata?.page ?? 1;
-    // Page 1 is the Home itself, already cached for "In tendenza" and "Più letti del mese".
-    const html =
-      page === 1
-        ? await source.requestManager.fetchText(source.base_url, HOME_CACHE_SECONDS)
-        : await source.requestManager.fetchText(`${source.base_url}/?page=${page}`, 60);
-    const updates: ChapterUpdatesCarouselItem[] = [];
-
-    const windowEntry = jsonParser.getWindowEntry(html);
-    for (const { kind, data } of windowEntry) {
-      if (kind !== "manga") continue;
-      const { manga, chapters } = data;
-      const firstChapter = chapters?.[0];
-      // Hidden genres/types and adult ratings apply here like in every other section.
-      const contentRating = source.homeContentRating(manga, windowEntry);
-      if (firstChapter && contentRating) {
-        updates.push({
-          chapterId: firstChapter.id ?? "",
-          type: "chapterUpdatesCarouselItem",
-          publishDate: new Date(firstChapter.createdAt),
-          contentRating,
-          imageUrl: this.normalizeCoverUrl(source, manga.imageT, manga.image),
-          mangaId: `${manga.linkId}/${manga.slug}`,
-          title: manga.title ?? "",
-          subtitle: firstChapter.name ?? "",
-        });
-      }
-    }
-
-    // A page without manga entries is past the end: stop instead of paging forever.
-    const hasManga = windowEntry.some((entry) => entry.kind === "manga");
-    return { items: updates, metadata: hasManga ? { page: page + 1 } : undefined };
+export class PageFormatError extends Error {
+  constructor(what: string) {
+    super(`MangaWorld: ${what}. Il sito potrebbe essere cambiato o non disponibile.`);
+    this.name = "PageFormatError";
   }
 }
 
-/** "Capitolo 28.5" → 28.5, "Volume 03" → 3; undefined for names without a number ("Oneshot"). */
-function firstNumber(name: string | undefined): number | undefined {
-  const parsed = Number.parseFloat(name?.match(/\d+(?:[.,]\d+)?/u)?.[0]?.replace(",", ".") ?? "");
-  return Number.isFinite(parsed) ? parsed : undefined;
+/**
+ * Only the page's `<main>`: menus repeat every genre link and are never needed. Together
+ * with htmlparser2 this halves the parsing time, over a second for a long series.
+ */
+function loadMain(html: string): cheerio.CheerioAPI {
+  const start = html.indexOf("<main");
+  const end = html.indexOf("</main>", start);
+  return cheerio.load(start < 0 ? html : html.slice(start, end < 0 ? undefined : end), {
+    xml: { xmlMode: false, decodeEntities: true },
+  });
+}
+
+function textOf(element: Selection): string {
+  return element.text().replace(/\s+/gu, " ").trim();
+}
+
+function imageOf(element: Selection): string {
+  return (element.first().attr("src") ?? "").trim().replace(/^(?:http:)?\/\//iu, "https://");
+}
+
+function mangaIdOf(href: string | undefined): string | undefined {
+  return href?.match(/\/manga\/(\d+\/[^/?#]+)/u)?.[1];
+}
+
+function chapterIdOf(href: string | undefined): string | undefined {
+  return href?.match(/\/read\/([^/?#]+)/u)?.[1];
+}
+
+/** `genre=slice-of-life` → "slice-of-life". */
+function linkValue(href: string | undefined, name: string): string | undefined {
+  const value = href?.match(new RegExp(`[?&]${name}=([^&#]+)`, "u"))?.[1];
+  return value ? decodeURIComponent(value) : undefined;
+}
+
+function genresIn($: cheerio.CheerioAPI, scope: Selection): SeriesPage["genres"] {
+  return scope
+    .find("a[href*='genre=']")
+    .toArray()
+    .flatMap((element) => {
+      const id = linkValue($(element).attr("href"), "genre");
+      return id ? [{ id, title: textOf($(element)) }] : [];
+    });
+}
+
+/** Reads every series of a list; elements without a link, a title or a cover are skipped. */
+function readSeries<T extends object>(
+  $: cheerio.CheerioAPI,
+  selectors: { item: string; title: string; image: string; type: string },
+  extra: (item: Selection) => T,
+): (SeriesCard & T)[] {
+  return $(selectors.item)
+    .toArray()
+    .flatMap((element) => {
+      const item = $(element);
+      const mangaId = mangaIdOf(item.find("a[href*='/manga/']").first().attr("href"));
+      const title = textOf(item.find(selectors.title).first());
+      const image = imageOf(item.find(selectors.image));
+      if (!mangaId || !title || !image) return [];
+      const type = textOf(item.find(selectors.type).first());
+      return [{ mangaId, title, image, type, ...extra(item) }];
+    });
+}
+
+function hasNextPage($: cheerio.CheerioAPI): boolean {
+  return $("#pager a[rel='next']").length > 0;
+}
+
+export function parseHome(html: string): HomePage {
+  const $ = loadMain(html);
+  return {
+    trending: readSeries(
+      $,
+      {
+        item: "#hero article.slide",
+        title: ".slide-title",
+        image: ".slide-cover img",
+        type: ".slide-meta > span",
+      },
+      (slide) => ({
+        chapter: textOf(slide.find(".slide-chapter")),
+        // Type, status, year, author.
+        status: textOf(slide.find(".slide-meta > span").eq(1)),
+        summary: textOf(slide.find(".slide-plot")),
+        genres: genresIn($, slide).map((genre) => genre.id),
+      }),
+    ),
+    latest: readSeries(
+      $,
+      {
+        item: "#latest-grid article.card",
+        title: ".card-title",
+        image: ".card-cover img",
+        type: ".tag",
+      },
+      (card) => {
+        const chapter = card.find("a[href*='/read/']").first();
+        return {
+          chapterId: chapterIdOf(chapter.attr("href")) ?? "",
+          // "Vol. 18 - Capitolo 180": the visible label has both "Capitolo" and "Cap.".
+          chapter: (chapter.attr("title") ?? "").replace(/^Vol\.\s*\S+\s*-\s*/u, "").trim(),
+        };
+      },
+    ).filter((card) => card.chapterId),
+    month: readSeries(
+      $,
+      {
+        item: "#top-panel-month li",
+        title: ".top-name",
+        image: ".top-cover img",
+        type: ".top-meta",
+      },
+      (row) => ({ reads: textOf(row.find(".top-views > strong").first()) }),
+    ),
+    hasNextPage: hasNextPage($),
+  };
+}
+
+export function parseArchive(html: string): ArchivePage {
+  const $ = loadMain(html);
+  const total = textOf($(".filters-count")).match(/[\d.]+/u)?.[0];
+  if (total === undefined) throw new PageFormatError("elenco delle serie non riconosciuto");
+  return {
+    cards: readSeries(
+      $,
+      {
+        item: "article.archive-card",
+        title: ".card-title",
+        image: ".card-cover img",
+        type: ".tag",
+      },
+      (card) => ({
+        authors: card
+          .find("a[href*='author=']")
+          .toArray()
+          .map((element) => textOf($(element)))
+          .join(", "),
+        genres: genresIn($, card).map((genre) => genre.id),
+      }),
+    ),
+    total: Number(total.replaceAll(".", "")),
+    hasNextPage: hasNextPage($),
+  };
+}
+
+/** Options of the archive form, in the order of the given field names. */
+export function parseFilterOptions(html: string, names: readonly string[]): OptionItem[][] {
+  const $ = loadMain(html);
+  return names.map((name) =>
+    $(`form[data-filters] input[name='${name}']`)
+      .toArray()
+      .flatMap((element) => {
+        const id = $(element).attr("value");
+        const value = textOf($(element).closest("label"));
+        return id && value ? [{ id, value }] : [];
+      }),
+  );
+}
+
+export function parseSeries(html: string): SeriesPage {
+  const $ = loadMain(html);
+  const title = textOf($("h1.manga-title"));
+  const chapterBox = $("#capitoli");
+  if (!title || chapterBox.length === 0) {
+    throw new PageFormatError("scheda della serie non riconosciuta");
+  }
+
+  const facts: SeriesPage["facts"] = {};
+  $("dl.manga-facts > div").each((_, element) => {
+    const row = $(element);
+    // "Autori:" and "Artisti:" when there are more than one.
+    const label = textOf(row.find("dt"))
+      .toLowerCase()
+      .replace(/:$/u, "")
+      .replace(/^autori$/u, "autore")
+      .replace(/^artisti$/u, "artista");
+    facts[label] = textOf(row.find("dd")).replace(/\s+,/gu, ",");
+  });
+
+  // In page order: volume names, then their chapters; loose chapters have no volume.
+  const chapters: SeriesChapter[] = [];
+  let volume = "";
+  chapterBox.find(".volume-name, .single-chapters, li.ch-row").each((_, element) => {
+    const item = $(element);
+    if (!item.is("li")) {
+      volume = item.is(".volume-name") ? textOf(item) : "";
+      return;
+    }
+    const chapterId = chapterIdOf(item.find("a[href*='/read/']").first().attr("href"));
+    if (!chapterId) return;
+    chapters.push({
+      chapterId,
+      name: textOf(item.find(".ch-name")),
+      volume,
+      publishDate: parseItalianDate(textOf(item.find(".ch-date"))),
+    });
+  });
+
+  const declared = Number(textOf($(".chapters-head .panel-sub").first()).match(/^\d+/u)?.[0] ?? 0);
+  if (chapters.length === 0 && declared > 0) {
+    throw new PageFormatError("elenco dei capitoli non riconosciuto");
+  }
+
+  const alternative = $("p.manga-alt");
+  alternative.find("strong").remove();
+  return {
+    title,
+    alternativeTitles: textOf(alternative)
+      .split(", ")
+      .map((item) => item.trim())
+      .filter(Boolean),
+    image: imageOf($(".manga-cover img")),
+    synopsis: textOf($("p.manga-plot")),
+    genres: genresIn($, $(".manga-info ul.hero-chips")),
+    facts,
+    chapters,
+  };
+}
+
+/** Every page of a chapter, checked against the total written by the reader ("1 / 20"). */
+export function parseReader(html: string): string[] {
+  const $ = loadMain(html);
+  const pages = $("img.reader-page")
+    .toArray()
+    .map((element) => imageOf($(element)));
+  if (pages.length === 0 || !pages.every((page) => page.startsWith("https://"))) {
+    throw new PageFormatError("nessuna pagina valida trovata per questo capitolo");
+  }
+  const declared = Number(textOf($(".reader-pill-page")).match(/\/\s*(\d+)$/u)?.[1] ?? 0);
+  if (declared > 0 && declared !== pages.length) {
+    throw new PageFormatError(
+      `elenco delle pagine incompleto (${pages.length} di ${declared} trovate)`,
+    );
+  }
+  return pages;
+}
+
+/**
+ * Genres of a series from its RSS feed, a couple of KB instead of the whole series page.
+ * Each chapter lists the type first, then the genres; undefined for a feed without chapters.
+ */
+export function parseFeedGenres(xml: string): string[] | undefined {
+  const item = xml.match(/<item>[\s\S]*?<\/item>/u)?.[0];
+  const categories = [...(item ?? "").matchAll(/<category>([^<]+)<\/category>/gu)];
+  if (categories.length === 0) return undefined;
+  return categories.slice(1).map((match) => normalizeFilterValue(match[1] ?? ""));
+}
+
+/** "22 Dicembre 2026" at midnight, local time. */
+function parseItalianDate(value: string): Date | undefined {
+  const [, day, name = "", year] = value.toLowerCase().match(/(\d{1,2})\s+(\S+)\s+(\d{4})/u) ?? [];
+  const month = MONTHS.split(" ").indexOf(name);
+  return month < 0 ? undefined : new Date(Number(year), month, Number(day));
 }

@@ -11,9 +11,9 @@ import {
   type Tag,
 } from "@paperback/types";
 
+import { filters } from "./filters";
 import type { MangaWorldSearchMetadata, OptionItem } from "./models";
-import { getDefaultType, isMigratedAdultGenreHidden } from "./preferences";
-import { filter, tags, types } from "./utils";
+import { getDefaultType, isGenreHidden, isTypeHidden } from "./preferences";
 
 function toTags(items: OptionItem[]): Tag[] {
   return items.map((item) => ({ id: item.id, title: item.value }));
@@ -35,32 +35,24 @@ export class MangaWorldAdvancedSearchForm extends AdvancedSearchForm {
 
     if (Object.keys(this.mangaTypes).length === 0) {
       const defaultType = getDefaultType();
-      if (defaultType && !types.blacklistedType(defaultType)) {
+      if (defaultType && !isTypeHidden(defaultType)) {
         this.mangaTypes[defaultType] = "included";
       }
     }
   }
 
   override getSections() {
-    const genreOptions = toTags(
-      filter
-        .getGenreFilter()
-        .filter((item) => !tags.blacklistedTags([item.id]))
-        .filter(
-          (item) => !isMigratedAdultGenreHidden(item.id) && !isMigratedAdultGenreHidden(item.value),
-        ),
-    );
-    const typeOptions = toTags(
-      filter.getMangaTypeFilter().filter((item) => !types.blacklistedType(item.id)),
-    );
-    const statusOptions = toTags(filter.getStatusFilter());
-    const yearOptions = toTags(filter.getYearFilter());
+    const genreOptions = toTags(filters.genres.filter((item) => !isGenreHidden(item.id)));
+    const typeOptions = toTags(filters.types.filter((item) => !isTypeHidden(item.id)));
+    const statusOptions = toTags(filters.statuses);
+    const yearOptions = toTags(filters.years);
 
     return [
       Section(
         {
           id: "genres",
-          footer: "Tocca un genere per includerlo o escluderlo dalla ricerca.",
+          footer:
+            "Tocca un genere per includerlo o escluderlo. Con più generi inclusi il sito mostra le serie che ne hanno almeno uno.",
         },
         [
           TriStateSelectRow("genres", {

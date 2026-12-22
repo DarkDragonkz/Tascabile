@@ -37,7 +37,7 @@ Il push pubblica le estensioni, **non** aggiorna il server del Network Gateway: 
 
 | Fonte | Codice | Note |
 | --- | --- | --- |
-| **MangaWorld** | `src/MangaWorld/` + `src/generic/` | Manga IT. Payload JSON `$MC`, con ripiego sull'HTML. |
+| **MangaWorld** | `src/MangaWorld/` + `src/generic/` | Manga IT. Pagine HTML del sito rifatto a dicembre 2026 (`mangaworld.me`). |
 | **GTOTheGreatSite, HastaTeam, HastaTeamDDT, LupiTeam, PhoenixScans, TuttoAnimeManga** | `src/<Nome>/` + `src/FansubGeneric/` | Fansub IT. Motore e versione condivisi (`basePbConfig.ts`); Home, impostazioni e filtri **indipendenti**. |
 | **ShinobiScans, AnimeShinigami** | `src/<Nome>/` + `src/MadaraGeneric/` | Fansub IT su WordPress Madara: solo configurazione. |
 | **JuinJutsu** | `src/JuinJutsu/` | Fansub IT, API FoOlSlide. Ricerca locale sul catalogo. Network Gateway opzionale. |
@@ -111,7 +111,7 @@ Sul PC Windows del proprietario:
 
 - **Prova su iPhone** delle 12 fonti: Home, ricerca, scheda, capitoli, lettore e immagini.
 - **Hasta Team e DDT:** percorso Cloudflare completo mai provato su iPhone (banner, verifica, cookie riusati).
-- **MangaWorld:** confermare su iPhone *In tendenza*, filtri e lettore completo.
+- **MangaWorld:** confermare su iPhone la versione `alpha.44` per il nuovo sito: Home, contenuti 18+ nascosti, filtri, capitoli e lettore.
 - **BatCave e Network Gateway:** confermare su iPhone; provare la rotta immagini con Docker e Caddy reali da Tascabile E-Ink.
 
 Togliere un punto quando il proprietario conferma la prova.

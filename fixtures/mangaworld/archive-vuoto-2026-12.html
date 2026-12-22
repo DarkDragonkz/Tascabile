@@ -1,0 +1,43 @@
+<!doctype html>
+<!-- MangaWorld, 2026-12-22: ridotta a <main> e a pochi elementi per elenco. -->
+<html lang="it">
+<head><title>MangaWorld - Archivio, ricerca e filtri</title></head>
+<body>
+<nav aria-label="Navigazione principale"><a href="https://www.mangaworld.me/archive?genre=adulti">Adulti</a><a href="https://www.mangaworld.me/archive?genre=maturo">Maturo</a><a href="https://www.mangaworld.me/archive?type=doujinshi">Doujinshi</a></nav>
+<main id="contenuto">
+<header class="page-banner">
+  <div class="wrap page-banner-row">
+    <div class="page-banner-text">
+      <nav class="breadcrumb" aria-label="Percorso">
+        <ol>
+          <li><a href="https://www.mangaworld.me">Home</a></li>
+          <li><a href="https://www.mangaworld.me/archive">Archivio</a></li>
+        </ol>
+      </nav>
+      <h1 class="page-title display">Archivio Manga</h1>
+      <p class="page-lead">Cerca, filtra e ordina tutti i manga presenti sul sito.</p>
+    </div>
+  </div>
+</header>
+  <div class="wrap page">
+    <form class="panel filters" action="https://www.mangaworld.me/archive" method="GET" data-filters="">
+      <div class="filters-foot">
+        <button class="btn btn-primary filters-submit" type="submit">Cerca</button>
+        <a class="btn btn-ghost filters-reset" href="https://www.mangaworld.me/archive" data-filters-reset="">Resetta filtri</a>
+        <div class="filters-result">
+          <p class="filters-count">0 risultati trovati.</p>
+        </div>
+      </div>
+    </form>
+    <div class="empty-state panel panel-glow">
+      <span class="empty-icon" aria-hidden="true"></span>
+      <p class="empty-title display">Nessun manga trovato</p>
+      <p class="empty-text">Nessun risultato con questi filtri: prova a toglierne qualcuno o a cambiare parola.</p>
+      <a class="btn btn-primary" href="https://www.mangaworld.me/archive">Azzera i filtri</a>
+    </div>
+    <div class="ad-slot-bottom">
+    </div>
+  </div>
+</main>
+</body>
+</html>

@@ -12,7 +12,7 @@ after(() => rm(directory, { recursive: true, force: true }));
 await build({
   input: {
     cache: "src/common/requestCache.ts",
-    utils: "src/generic/utils.ts",
+    filters: "src/generic/filters.ts",
     network: "src/generic/network.ts",
     fansub: "src/FansubGeneric/network.ts",
     forms: "src/generic/forms.ts",
@@ -22,11 +22,12 @@ await build({
 });
 const load = (name) => import(pathToFileURL(`${directory}/${name}.mjs`).href);
 const { RequestCache } = await load("cache");
-const { FilterPreferences, JsonParser } = await load("utils");
+const { SearchFilters } = await load("filters");
 const { Requests } = await load("network");
 const { APIRequests } = await load("fansub");
 const { Forms } = await load("forms");
-const fixture = await readFile("fixtures/mangaworld/tags.html", "utf8");
+const homePage = await readFile("fixtures/mangaworld/home-2026-12.html", "utf8");
+const archivePage = await readFile("fixtures/mangaworld/archive-2026-12.html", "utf8");
 let state;
 beforeEach(() => {
   state = new Map();
@@ -120,11 +121,13 @@ await test("cached responses expire and the cache remains bounded", async (t) =>
 for (const kind of ["MangaWorld", "fansub"]) {
   await test(`${kind} network coalesces requests and invalidates safely`, async () => {
     const requests =
-      kind === "MangaWorld" ? new Requests() : new APIRequests("https://example.test/api");
+      kind === "MangaWorld"
+        ? new Requests("https://example.test")
+        : new APIRequests("https://example.test/api");
     // MangaWorld caches pages; the fansub API caches series JSON, read back by title.
     const fetch = async () =>
       kind === "MangaWorld"
-        ? requests.fetchText("https://example.test", 60)
+        ? requests.page("https://example.test", 60, (html) => html)
         : (await requests.comic("series")).title;
     const body = (title) =>
       Buffer.from(
@@ -152,35 +155,23 @@ for (const kind of ["MangaWorld", "fansub"]) {
   });
 }
 
-await test("genre and year extraction is independent of payload entry order", () => {
-  const filters = new FilterPreferences();
-  const entries = new JsonParser().getWindowEntry(fixture);
-  const expected = filters.extractOptionJSON(entries);
-  assert(expected.genres.length > 0);
-  assert(expected.year.length > 0);
-  assert.deepEqual(filters.extractOptionJSON([...entries].reverse()), expected);
-});
-
+const LAST_FETCH = "last-filter-fetch-2";
 for (const broken of ["{broken", "null", '[{"id":5,"value":"wrong"}]']) {
   await test(`invalid persisted filter snapshot recovers: ${broken}`, async () => {
-    const filters = new FilterPreferences();
-    state.set("last-filter-fetch", String(Date.now() / 1000));
+    const filters = new SearchFilters();
+    state.set(LAST_FETCH, String(Date.now() / 1000));
     for (const key of [".genres", ".type", ".status", ".sort", ".year"]) state.set(key, "[]");
     state.set(".genres", broken);
     let loads = 0;
-    const source = {
-      requestManager: {
-        parseFilters: async () => {
-          loads++;
-          return fixture;
-        },
-      },
+    const fetchArchive = async () => {
+      loads++;
+      return archivePage;
     };
-    await filters.populateFilter(source);
+    await filters.load(fetchArchive);
     assert.equal(loads, 1);
-    assert(filters.getGenreFilter().length > 0);
-    assert(filters.getYearFilter().length > 0);
-    await filters.populateFilter(source);
+    assert.equal(filters.genres.length, 36);
+    assert(filters.years.length > 0);
+    await filters.load(fetchArchive);
     assert.equal(loads, 1);
   });
 }
@@ -189,46 +180,30 @@ await test("an unrecognised filter page keeps the saved filters and is never sto
   const keys = [".genres", ".type", ".status", ".sort", ".year"];
   const saved = (key) => JSON.stringify([{ id: "saved", value: key }]);
   const weekOld = String(Date.now() / 1000 - 8 * 86_400);
-  let page = '<script>$MC=(window.$MC||[]).concat({"o":{"w":[]}})</script>';
-  const source = { requestManager: { parseFilters: async () => page } };
+  let page = "<main><h1>Manutenzione</h1></main>";
+  const fetchArchive = async () => page;
 
-  const none = new FilterPreferences();
-  await assert.rejects(none.populateFilter(source), /filtri/u);
+  const none = new SearchFilters();
+  await assert.rejects(none.load(fetchArchive), /filtri/u);
   assert.equal(state.size, 0);
 
   for (const key of keys) state.set(key, saved(key));
-  state.set("last-filter-fetch", weekOld);
-  const stale = new FilterPreferences();
-  await stale.populateFilter(source);
-  assert.deepEqual(stale.getGenreFilter(), [{ id: "saved", value: ".genres" }]);
+  state.set(LAST_FETCH, weekOld);
+  const stale = new SearchFilters();
+  await stale.load(fetchArchive);
+  assert.deepEqual(stale.genres, [{ id: "saved", value: ".genres" }]);
   assert.equal(state.get(".genres"), saved(".genres"));
-  assert.equal(state.get("last-filter-fetch"), weekOld, "still due for a refresh");
+  assert.equal(state.get(LAST_FETCH), weekOld, "still due for a refresh");
   // "Aggiorna filtri adesso" must say that it failed.
-  await assert.rejects(stale.populateFilter(source, true), /filtri/u);
+  await assert.rejects(stale.load(fetchArchive, true), /filtri/u);
 
   // Empty lists saved as recent by an earlier version are fetched again.
   for (const key of keys) state.set(key, "[]");
-  state.set("last-filter-fetch", String(Date.now() / 1000));
-  page = fixture;
-  const recovered = new FilterPreferences();
-  await recovered.populateFilter(source);
-  assert.ok(recovered.getOrderFilter().length > 0);
-});
-
-await test("chapter lookup supports volumes and standalone chapters in the same manga", () => {
-  const parser = new JsonParser();
-  const pages = {
-    volumes: [
-      {
-        volume: { slugFolder: "volume", id: "v", manga: "m" },
-        chapters: [{ id: "a", slugFolder: "chapter", pages: ["a.jpg"] }],
-      },
-    ],
-    singleChapters: [{ id: "b", slugFolder: "extra", manga: "m", pages: ["b.jpg"] }],
-  };
-  assert.equal(parser.findChapterData(pages, "a").chapterURL, "volume-v/chapter-a");
-  assert.deepEqual(parser.findChapterData(pages, "b").pages, ["b.jpg"]);
-  assert.equal(parser.findChapterData(pages, "missing"), null);
+  state.set(LAST_FETCH, String(Date.now() / 1000));
+  page = archivePage;
+  const recovered = new SearchFilters();
+  await recovered.load(fetchArchive);
+  assert.ok(recovered.sorts.length > 0);
 });
 
 await test("diagnostics reject long error pages and recover after failed filter refresh", async () => {
@@ -237,9 +212,9 @@ await test("diagnostics reject long error pages and recover after failed filter 
     requestManager: {
       clearCache() {},
       fetchText: async () => html,
-      parseFilters: async () => {
-        throw new Error("offline");
-      },
+    },
+    loadFilters: async () => {
+      throw new Error("offline");
     },
   };
   const menu = new Forms(source);
@@ -249,7 +224,7 @@ await test("diagnostics reject long error pages and recover after failed filter 
   const status = () => maintenance.getSections()[0].items.find((row) => row.id === "status").value;
   await maintenance.testSite();
   assert.match(status(), /Risposta inattesa/);
-  html = fixture;
+  html = homePage;
   await maintenance.testSite();
   assert.equal(status(), "MangaWorld raggiungibile");
   await maintenance.refreshFilters();

@@ -2,154 +2,94 @@
 /* Copyright © 2026 Inkdex */
 /* Modifications Copyright © 2026 DarkDragonkz */
 
-import {
-  PaperbackInterceptor,
-  URL,
-  type Request,
-  type Response,
-  type SearchQuery,
-  type SortingOption,
-} from "@paperback/types";
+import { PaperbackInterceptor, URL, type Request, type Response } from "@paperback/types";
 
 import { RequestCache } from "../common/requestCache";
-import type { MangaWorldGeneric } from "./main";
-import type { MangaWorldSearchMetadata } from "./models";
-import { ARCHIVE_CACHE_SECONDS, getFavoriteGenres } from "./preferences";
+
+/** Any national domain: the site has already moved from `.in` to `.mx` and `.me`. */
+const MANGAWORLD_URL = /^https?:\/\/(?:(www|cdn)\.)?mangaworld\.[a-z]{2,}(?:[/?#]|$)/u;
+
+export interface ArchiveQuery {
+  title?: string;
+  genres?: string[];
+  excludedGenres?: string[];
+  types?: string[];
+  status?: string;
+  year?: string;
+  sort?: string;
+}
 
 export class Requests {
-  private readonly cache = new RequestCache<ArrayBuffer>();
+  private readonly cache = new RequestCache<unknown>();
 
-  constructSearchRequestURL(
-    page: number,
-    query: SearchQuery<MangaWorldSearchMetadata> = { title: "", metadata: {} },
-    sorting: SortingOption | undefined,
-    source: MangaWorldGeneric,
-  ): {
-    url: string;
-    excluded: { generi: string[]; tipi: string[] };
-  } {
-    const metadata = query.metadata ?? {};
-    const genres = metadata.genres ?? {};
-    const mangaTypes = metadata.types ?? {};
-    const includedGenres: string[] = [];
-    const excludedGenres: string[] = [];
-    const includedTypes: string[] = [];
-    const excludedTypes: string[] = [];
+  constructor(private readonly baseUrl: string) {}
 
-    for (const [id, state] of Object.entries(genres)) {
-      if (state === "included") includedGenres.push(id);
-      if (state === "excluded") excludedGenres.push(id);
-    }
-
-    for (const [id, state] of Object.entries(mangaTypes)) {
-      if (state === "included") includedTypes.push(id);
-      if (state === "excluded") excludedTypes.push(id);
-    }
-
-    const url = new URL(source.base_url).addPathComponent("archive");
-    const title = query.title.toString().trim();
-    if (title.length > 0) url.setQueryItem("keyword", title);
-    url.setQueryItem("page", page.toString());
-    if (sorting?.id) url.setQueryItem("sort", sorting.id);
-    if (includedGenres.length > 0) url.setQueryItem("genre", includedGenres);
-    if (includedTypes.length > 0) url.setQueryItem("type", includedTypes);
-    if (metadata.status) url.setQueryItem("status", metadata.status);
-    if (metadata.year) url.setQueryItem("year", metadata.year);
-
-    return {
-      url: url.toString(),
-      excluded: { generi: excludedGenres, tipi: excludedTypes },
+  archiveUrl(page: number, query: ArchiveQuery): string {
+    const url = new URL(this.baseUrl).addPathComponent("archive");
+    const set = (name: string, value: string | string[] | undefined) => {
+      if (value?.length) url.setQueryItem(name, value);
     };
+    set("keyword", query.title?.trim());
+    set("genre", query.genres);
+    set("exclude", query.excludedGenres);
+    set("type", query.types);
+    set("status", query.status);
+    set("year", query.year);
+    set("sort", query.sort);
+    url.setQueryItem("page", String(page));
+    return url.toString();
   }
 
   clearCache(): void {
     this.cache.clear();
   }
 
-  async parseFilters(source: MangaWorldGeneric): Promise<string> {
-    return this.fetchText(`${source.base_url}/archive`, ARCHIVE_CACHE_SECONDS);
+  /**
+   * A page read once: the cache keeps the parsed result, shared by every section or screen
+   * that asks for the same URL. One URL must always be read with the same parser.
+   */
+  async page<T>(url: string, cacheSeconds: number, parse: (html: string) => T): Promise<T> {
+    return (await this.cache.get(url, cacheSeconds, async () =>
+      parse(await this.fetchText(url)),
+    )) as T;
   }
 
-  async parseLastMangaAddedTagsSectionRequests(
-    page: number,
-    source: MangaWorldGeneric,
-    favTags: boolean,
-  ): Promise<string> {
-    const url = new URL(source.base_url).addPathComponent("archive");
-    url.setQueryItem("sort", "newest");
-    url.setQueryItem("page", page.toString());
-    if (favTags) {
-      const favoriteGenres = getFavoriteGenres();
-      if (favoriteGenres.length > 0) url.setQueryItem("genre", favoriteGenres);
-    }
-    return this.fetchText(url.toString(), ARCHIVE_CACHE_SECONDS);
-  }
-
-  async parsePopularSectionRequests(page: number, source: MangaWorldGeneric): Promise<string> {
-    const url = new URL(source.base_url).addPathComponent("archive");
-    url.setQueryItem("sort", "most_read");
-    url.setQueryItem("page", page.toString());
-    return this.fetchText(url.toString(), ARCHIVE_CACHE_SECONDS);
-  }
-
-  async getSearchResultsRequests(url: string): Promise<string> {
-    return this.fetchText(url, 2);
-  }
-
-  async fetchText(url: string, cacheSeconds = 0): Promise<string> {
-    return Application.arrayBufferToUTF8String(await this.fetchPage(url, cacheSeconds));
-  }
-
-  async fetchPage(url: string, cacheSeconds = 0): Promise<ArrayBuffer> {
-    return this.cache.get(url, cacheSeconds, async () => {
-      const [response, data] = await Application.scheduleRequest({
-        url,
-        method: "GET",
-      });
-      if (response.status >= 400) {
-        throw new Error(`MangaWorld HTTP ${response.status}: ${url}`);
-      }
-      return data;
-    });
+  async fetchText(url: string): Promise<string> {
+    const [response, data] = await Application.scheduleRequest({ url, method: "GET" });
+    if (response.status >= 400) throw new Error(`MangaWorld HTTP ${response.status}: ${url}`);
+    return Application.arrayBufferToUTF8String(data);
   }
 }
 
 export class MainInterceptor extends PaperbackInterceptor {
+  constructor(
+    id: string,
+    private readonly baseUrl: string,
+  ) {
+    super(id);
+  }
+
   override async interceptRequest(request: Request): Promise<Request> {
-    const isMangaWorldCdn =
-      request.url.includes("cdn.mangaworld.mx") || request.url.includes("cdn.mangaworld.in");
-
-    if (isMangaWorldCdn) {
-      request.headers = {
-        ...request.headers,
-        Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
-        Origin: "https://www.mangaworld.mx",
-        Referer: "https://www.mangaworld.mx/",
-        "User-Agent": await Application.getDefaultUserAgent(),
-      };
-      return request;
-    }
-
-    if (request.url.includes("mangaworld.mx")) {
-      request.headers = {
-        ...request.headers,
-        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "it-IT,it;q=0.9,en;q=0.7",
-        Referer: "https://www.mangaworld.mx/",
-        "User-Agent": await Application.getDefaultUserAgent(),
-      };
-    }
-
+    const host = request.url.match(MANGAWORLD_URL);
+    if (!host) return request;
+    const isImage = host[1] === "cdn" || request.url.includes("/thumbs/");
+    request.headers = {
+      ...request.headers,
+      Accept: isImage
+        ? "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
+        : "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "Accept-Language": "it-IT,it;q=0.9,en;q=0.7",
+      Referer: `${this.baseUrl}/`,
+      "User-Agent": await Application.getDefaultUserAgent(),
+    };
     return request;
   }
 
   override async interceptResponse(
-    request: Request,
-    response: Response,
+    _request: Request,
+    _response: Response,
     data: ArrayBuffer,
   ): Promise<ArrayBuffer> {
-    void request;
-    void response;
     return data;
   }
 }

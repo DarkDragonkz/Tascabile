@@ -87,7 +87,7 @@ Il workflow [`Build and Deploy`](.github/workflows/build.yml) esegue gli stessi 
 
 ```text
 src/
-├── MangaWorld/, generic/      # MangaWorld e il suo motore ($MC JSON con fallback HTML)
+├── MangaWorld/, generic/      # MangaWorld e il suo motore (pagine HTML del sito)
 ├── FansubGeneric/             # infrastruttura comune alle sei fansub
 ├── GTOTheGreatSite/ … TuttoAnimeManga/   # Home, impostazioni e filtri di ogni fansub
 ├── JuinJutsu/                 # Juin Jutsu Team (API FoOlSlide)

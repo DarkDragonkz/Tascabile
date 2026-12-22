@@ -12,9 +12,10 @@ import {
   ToggleRow,
 } from "@paperback/types";
 
-import type { MangaWorldGeneric } from "./main";
-import { isMigratedAdultGenreHidden } from "./preferences";
-import { filter, jsonParser, tags } from "./utils";
+import { filters } from "./filters";
+import type { MangaWorldSource } from "./main";
+import { parseHome } from "./parsers";
+import { hideAdultContent, isGenreHidden } from "./preferences";
 
 function optionList(items: { id: string; value: string }[]) {
   return items.map(({ id, value }) => ({ id, title: value }));
@@ -22,14 +23,7 @@ function optionList(items: { id: string; value: string }[]) {
 
 class HomeSettings extends Form {
   private get genres() {
-    return optionList(
-      filter
-        .getGenreFilter()
-        .filter((item) => !tags.blacklistedTags([item.id]))
-        .filter(
-          (item) => !isMigratedAdultGenreHidden(item.id) && !isMigratedAdultGenreHidden(item.value),
-        ),
-    );
+    return optionList(filters.genres.filter((item) => !isGenreHidden(item.id)));
   }
 
   override getSections() {
@@ -159,7 +153,7 @@ class HomeSettings extends Form {
 }
 
 class SearchSettings extends Form {
-  private readonly mangaTypes = optionList(filter.getMangaTypeFilter());
+  private readonly mangaTypes = optionList(filters.types);
 
   override getSections() {
     return [
@@ -196,10 +190,10 @@ class SearchSettings extends Form {
 
 class ContentSettings extends Form {
   private get genres() {
-    return optionList(filter.getGenreFilter());
+    return optionList(filters.genres);
   }
   private get mangaTypes() {
-    return optionList(filter.getMangaTypeFilter());
+    return optionList(filters.types);
   }
 
   private async updateValue(value: string[], key: string): Promise<void> {
@@ -251,12 +245,12 @@ class ContentSettings extends Form {
         {
           id: "adult_migration",
           footer:
-            "MangaWorld ha trasferito Doujinshi e contenuti 18+ su MangaWorldAdult. L'opzione è attiva di default per evitare filtri e risultati non più affidabili sul sito classico.",
+            "Nasconde da Home e ricerca le serie con i generi Adulti, Doujinshi, Hentai, Lolicon, Shotacon e Smut. È attiva di default.",
         },
         [
           ToggleRow("hide_migrated_adult_content", {
-            title: "Nascondi contenuti 18+ trasferiti",
-            value: (Application.getState("hide_migrated_adult_content") as boolean) ?? true,
+            title: "Nascondi contenuti 18+",
+            value: hideAdultContent(),
             onValueChange: Application.Selector(
               this as ContentSettings,
               "handleAdultContentChange",
@@ -277,7 +271,7 @@ class ContentSettings extends Form {
 class MaintenanceSettings extends Form {
   private status = "Nessuna verifica eseguita";
 
-  constructor(private readonly source: MangaWorldGeneric) {
+  constructor(private readonly source: MangaWorldSource) {
     super();
   }
 
@@ -315,21 +309,12 @@ class MaintenanceSettings extends Form {
     this.reloadForm();
     try {
       this.source.requestManager.clearCache();
-      const html = await this.source.requestManager.fetchText(this.source.base_url, 0);
-      let recognized = false;
-      try {
-        recognized = jsonParser
-          .getWindowEntry(html)
-          .some(
-            (entry) =>
-              entry.kind === "global" || entry.kind === "trending" || entry.kind === "search",
-          );
-      } catch {
-        // A successful HTTP response can still be a challenge or an error page.
-      }
-      this.status = recognized
-        ? "MangaWorld raggiungibile"
-        : "Risposta inattesa: riprova o verifica il sito";
+      const home = parseHome(await this.source.requestManager.fetchText(this.source.baseUrl));
+      // A successful HTTP response can still be a challenge or an error page.
+      this.status =
+        home.trending.length > 0 && home.latest.length > 0
+          ? "MangaWorld raggiungibile"
+          : "Risposta inattesa: riprova o verifica il sito";
     } catch {
       this.status = "MangaWorld non raggiungibile";
     }
@@ -341,7 +326,7 @@ class MaintenanceSettings extends Form {
     this.reloadForm();
     this.source.requestManager.clearCache();
     try {
-      await filter.populateFilter(this.source, true);
+      await this.source.loadFilters(true);
       this.status = "Filtri aggiornati";
       Application.invalidateDiscoverSections();
     } catch {
@@ -359,7 +344,7 @@ class MaintenanceSettings extends Form {
 }
 
 export class Forms extends Form {
-  constructor(private readonly source: MangaWorldGeneric) {
+  constructor(private readonly source: MangaWorldSource) {
     super();
   }
 
@@ -369,7 +354,7 @@ export class Forms extends Form {
         {
           id: "overview",
           footer:
-            filter.getGenreFilter().length > 0
+            filters.genres.length > 0
               ? undefined
               : "Filtri non disponibili: apri “Risoluzione problemi” e aggiornali.",
         },

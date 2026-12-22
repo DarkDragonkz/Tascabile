@@ -11,7 +11,7 @@ import { ApplicationPolyfill } from "@paperback/runtime-polyfills";
 import { build } from "rolldown";
 
 const SOURCES = {
-  MangaWorld: "https://www.mangaworld.mx/",
+  MangaWorld: "https://www.mangaworld.me/",
   GTOTheGreatSite: "https://reader.gtothegreatsite.net/api/comics",
   HastaTeam: "https://reader.hastateam.com/api/comics",
   HastaTeamDDT: "https://ddt.hastateam.com/api/comics",
@@ -325,6 +325,35 @@ await test(
 );
 
 await test(
+  "MangaWorld: headers follow the site on any of its domains, and nowhere else",
+  { skip: !sources.MangaWorld && "MangaWorld missing" },
+  async () => {
+    await install(sources.MangaWorld);
+    const headersFor = async (url) => {
+      await Application.scheduleRequest({ url, method: "GET" });
+      return fetched.at(-1).headers;
+    };
+    for (const url of ["https://www.mangaworld.me", "https://www.mangaworld.me/archive"]) {
+      const page = await headersFor(url);
+      assert.match(page.accept, /^text\/html/u);
+      assert.equal(page.referer, "https://www.mangaworld.me/");
+    }
+    for (const url of [
+      "https://cdn.mangaworld.me/chapters/a/1.jpg",
+      "https://cdn.mangaworld.mx/mangas/a.jpg",
+      "https://www.mangaworld.me/thumbs/card/mangas/a.jpg",
+    ]) {
+      const image = await headersFor(url);
+      assert.match(image.accept, /^image\//u);
+      assert.equal(image.referer, "https://www.mangaworld.me/");
+      assert.equal(image["user-agent"], await Application.getDefaultUserAgent());
+    }
+    const other = await headersFor("https://www.mangaworldadult.org/a.jpg");
+    assert.equal(other.referer, undefined);
+  },
+);
+
+await test(
   "MangaWorld: settings and search sorting survive a site that is down",
   { skip: !sources.MangaWorld && "MangaWorld missing" },
   async () => {
@@ -343,7 +372,7 @@ await test(
     for (const key of [".genres", ".type", ".status", ".sort", ".year"]) {
       Application.setState(JSON.stringify([{ id: "a", value: key }]), key);
     }
-    Application.setState(String(Date.now() / 1000 - 8 * 86_400), "last-filter-fetch");
+    Application.setState(String(Date.now() / 1000 - 8 * 86_400), "last-filter-fetch-2");
     assert.equal((await world.getSettingsForm()).getSections()[0].footer, undefined);
     assert.deepEqual(await world.getSortingOptions(), [{ id: "a", label: ".sort" }]);
   },
