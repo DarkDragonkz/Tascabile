@@ -9,5 +9,4 @@ export const BADGES = {
   comics: { label: "Comics", textColor: "#ffffff", backgroundColor: "#263238" },
   italian: { label: "IT 🇮🇹", textColor: "#ffffff", backgroundColor: "#009246" },
   english: { label: "EN 🇬🇧", textColor: "#ffffff", backgroundColor: "#012169" },
-  multilingual: { label: "Multilingua", textColor: "#ffffff", backgroundColor: "#607d8b" },
 } satisfies Record<string, SourceBadge>;

@@ -41,13 +41,12 @@ Il push pubblica le estensioni, **non** aggiorna il server del Network Gateway: 
 | **GTOTheGreatSite, HastaTeam, HastaTeamDDT, LupiTeam, PhoenixScans, TuttoAnimeManga** | `src/<Nome>/` + `src/FansubGeneric/` | Fansub IT. Motore e versione condivisi (`basePbConfig.ts`); Home, impostazioni e filtri **indipendenti**. |
 | **ShinobiScans, AnimeShinigami** | `src/<Nome>/` + `src/MadaraGeneric/` | Fansub IT su WordPress Madara: solo configurazione. |
 | **JuinJutsu** | `src/JuinJutsu/` | Fansub IT, API FoOlSlide. Ricerca locale sul catalogo. Network Gateway opzionale. |
-| **Niadd** | `src/Niadd/` | Manga IT, più BR/FR/RU dalle impostazioni. |
 | **Batcave** | generata | Comics EN. Network Gateway opzionale. |
 | **ReadComicsOnline** | generata | Comics EN. **Non è `ReadComicOnline`.** |
 | *NineManga* | `src/NineManga/` | **Disabilitata** (`pbconfig.ts.disabled`): sito inaffidabile. |
 | *ReadComicOnline* (senza *s*) | — | **Disabilitata:** sito offline. |
 
-Sono **13 fonti attive**. Le versioni si leggono nei `pbconfig.ts`, non qui.
+Sono **12 fonti attive**. Le versioni si leggono nei `pbconfig.ts`, non qui.
 
 ### Nuove fonti
 
@@ -60,7 +59,7 @@ L'AI può proporre siti, ma **la scelta è sempre del proprietario** e viene pri
 
 Per ogni proposta verificare dal vivo ricerca, scheda, capitoli, elenco completo delle pagine e immagini. Se il proprietario indica un sito che non rispetta un requisito, segnalarlo e lasciare a lui la decisione.
 
-Già esclusi, da non riproporre senza un cambiamento verificato: MangaDex, MangaWorldAdult, AGC, NIF, Walpurgis, siti hentai, Niadd in inglese, spagnolo e tedesco. I motivi sono nella cronologia, punti 10 e 13.
+Già esclusi, da non riproporre senza un cambiamento verificato: MangaDex, MangaWorldAdult, AGC, NIF, Walpurgis, siti hentai, Niadd (rimossa: il sito non funziona più). I motivi sono nella cronologia, punti 10, 13 e 24.
 
 ## 4. Architettura
 
@@ -110,9 +109,8 @@ Sul PC Windows del proprietario:
 
 ## 7. Punti ancora aperti
 
-- **Prova su iPhone** delle 13 fonti: Home, ricerca, scheda, capitoli, lettore e immagini.
+- **Prova su iPhone** delle 12 fonti: Home, ricerca, scheda, capitoli, lettore e immagini.
 - **Hasta Team e DDT:** percorso Cloudflare completo mai provato su iPhone (banner, verifica, cookie riusati).
-- **Niadd:** dal PC i link del lettore rimandano alla home, causa sconosciuta. Provare su iPhone prima di decidere se disattivarla.
 - **MangaWorld:** confermare su iPhone *In tendenza*, filtri e lettore completo.
 - **BatCave e Network Gateway:** confermare su iPhone; provare la rotta immagini con Docker e Caddy reali da Tascabile E-Ink.
 

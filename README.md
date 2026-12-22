@@ -22,7 +22,6 @@ Repository di estensioni per **Paperback 0.9** (iPhone e iPad) dedicata soprattu
 | Fonte | Contenuti | Punti di forza |
 | --- | --- | --- |
 | **MangaWorld** | manga, manhwa, manhua | In tendenza, ultimi capitoli, sezione "Per te" sui generi preferiti, ricerca avanzata con generi inclusi/esclusi, reader con tutte le pagine del capitolo |
-| **Niadd** | manga | Stesso catalogo e reader della storica NineManga. Italiano predefinito; dalle impostazioni anche portoghese (BR), francese e russo |
 | **GTO The Great Site** | scanlation | Universo GTO di Onizuka e altri progetti del team |
 | **Hasta Team** | scanlation | Progetti recenti e ampio archivio storico |
 | **Hasta Team DDT** | volumi completi | Archivio DDT con biblioteca alfabetica |
@@ -50,10 +49,9 @@ Juin Jutsu Team e BatCave offrono un Network Gateway opzionale, personale e spen
 
 ## Limiti noti
 
-- **Cloudflare (BatCave, Read Comics Online, Niadd e le sei fansub storiche):** quando il sito richiede una verifica, Paperback mostra il banner per consentire all'utente di completarla. Le richieste vengono messe in pausa per evitare verifiche simultanee e i cookie ottenuti vengono riutilizzati per ridurre le verifiche ripetute. A novembre 2026 la verifica è attiva su Hasta Team e Hasta Team DDT.
-- **Niadd in inglese, spagnolo e tedesco non è disponibile:** le versioni inglese e spagnola instradano i capitoli verso siti pubblicitari esterni; quella tedesca ha le immagini non più raggiungibili sul sito stesso.
-- **Lettore Niadd (novembre 2026):** dal PC il sito rimanda alla propria home anche i link dei capitoli italiani e brasiliani; in quel caso l'estensione lo segnala invece di mostrare un capitolo vuoto. La prova nell'app è in corso.
-- **Contenuti 18+ nelle liste:** Niadd e il catalogo di Shinobi Scans/AnimeShinigami non indicano nelle liste se una serie è per adulti; la classificazione è affidabile solo nella scheda (e nei risultati di ricerca Madara, che riportano i generi).
+- **Cloudflare (BatCave, Read Comics Online e le sei fansub storiche):** quando il sito richiede una verifica, Paperback mostra il banner per consentire all'utente di completarla. Le richieste vengono messe in pausa per evitare verifiche simultanee e i cookie ottenuti vengono riutilizzati per ridurre le verifiche ripetute. A novembre 2026 la verifica è attiva su Hasta Team e Hasta Team DDT.
+- **Contenuti 18+ nelle liste:** il catalogo di Shinobi Scans/AnimeShinigami non indica nelle liste se una serie è per adulti; la classificazione è affidabile solo nella scheda (e nei risultati di ricerca Madara, che riportano i generi).
+- **Niadd è stata rimossa (dicembre 2026): il sito non funziona più.** Tutte le pagine rispondono con un errore del server e il certificato di sicurezza è scaduto. Se l'hai installata puoi eliminarla da Paperback.
 - **NineManga** e **ReadComicOnline** sono disabilitate: i siti sono offline o instabili. Il codice di NineManga resta nel repository come riferimento storico.
 - La velocità delle immagini dipende anche dai server delle singole fonti: le estensioni evitano redirect e richieste inutili ma non riducono la qualità delle tavole.
 
@@ -90,7 +88,6 @@ Il workflow [`Build and Deploy`](.github/workflows/build.yml) esegue gli stessi 
 ```text
 src/
 ├── MangaWorld/, generic/      # MangaWorld e il suo motore ($MC JSON con fallback HTML)
-├── Niadd/                     # Niadd multilingua
 ├── FansubGeneric/             # infrastruttura comune alle sei fansub
 ├── GTOTheGreatSite/ … TuttoAnimeManga/   # Home, impostazioni e filtri di ogni fansub
 ├── JuinJutsu/                 # Juin Jutsu Team (API FoOlSlide)

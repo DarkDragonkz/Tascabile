@@ -133,7 +133,7 @@ Il registro è configurazione del server (`server/network-gateway/sources.ts`): 
 | `challengeMarkers`, `challengePaths` | Pagina proof-of-work DLE (`"POST", "/_v"`, `pow_nonce`), avviso JavaScript della protezione del sito, percorso `/_c` |
 | `images` | `img.batcave.biz` `/img/<n>/<id>/<cap>/<pag>-<hash>.<jpg\|png\|webp\|gif>[?s=…]` (pagine del lettore); `batcave.biz` `/uploads/….<jpg\|png\|webp\|gif>` (copertine) |
 
-**Aggiungere una fonte** (Read Comics Online, Niadd, Hasta Team…):
+**Aggiungere una fonte** (Read Comics Online, Hasta Team…):
 
 1. Lato server, una voce in `SOURCE_REGISTRY` con host, regole ricavate dalle richieste reali dell’estensione, warm-up, marker positivo e marker delle pagine intermedie; poi l’ID in `GATEWAY_SOURCES`.
 2. Lato client, un’istanza `new SourceGateway("<id>", ["<host>"])` e tre punti: le chiamate `Application.scheduleRequest(...)` delle pagine diventano `gateway.schedule(...)`, l’interceptor della fonte lascia passare `gateway.isGatewayRequest(request)` senza modificarla, le impostazioni includono `NetworkGatewayControls`. Per i Comics generati la patch va negli script di sync (`scripts/finalize-comic-readers.mjs`), come per BatCave. I parser non cambiano.

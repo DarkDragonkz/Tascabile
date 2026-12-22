@@ -18,7 +18,6 @@ const SOURCES = {
   LupiTeam: "https://lupiteam.net/api/comics",
   PhoenixScans: "https://www.phoenixscans.com/api/comics",
   TuttoAnimeManga: "https://tuttoanimemanga.net/api/comics",
-  Niadd: "https://it.niadd.com/list/New-Update/",
   JuinJutsu: "https://www.juinjutsureader.ovh/api/reader/comics/page/1",
   ShinobiScans: "https://shinobiscans.com/manga/",
   AnimeShinigami: "https://www.animeshinigami.com/manga/",
@@ -296,32 +295,6 @@ await test(
     assert.equal(chapters[0].title, "Parte 10");
     // Requests go straight to the canonical host, without the 301 from phoenixscans.com.
     assert.ok(fetched.every((request) => request.url.startsWith("https://www.phoenixscans.com/")));
-  },
-);
-
-await test(
-  "Niadd: a reader redirected to the home page is reported, not read as empty",
-  { skip: !sources.Niadd && "Niadd missing" },
-  async () => {
-    const niadd = sources.Niadd;
-    await install(niadd);
-    const chapter = { chapterId: "986094", sourceManga: { mangaId: "Insomnia" } };
-    // Observed on 2 November 2026: the reader URL answers 302 to the site root.
-    handler = () => ({
-      status: 200,
-      body: "<html><title>Niadd</title><body>home</body></html>",
-      url: "https://it.niadd.com/",
-    });
-    await assert.rejects(niadd.getChapterDetails(chapter), /rimandato il lettore alla sua home/u);
-
-    // A real chapter page still reads its images.
-    handler = (url) => ({
-      status: 200,
-      url,
-      body: '<div class="pic_box"><img class="manga_pic" src="https://img.example.test/1.jpg"></div>',
-    });
-    const details = await niadd.getChapterDetails(chapter);
-    assert.deepEqual(details.pages, ["https://img.example.test/1.jpg"]);
   },
 );
 
