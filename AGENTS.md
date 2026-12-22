@@ -109,9 +109,8 @@ Sul PC Windows del proprietario:
 
 ## 7. Punti ancora aperti
 
-- **Prova su iPhone** delle 12 fonti: Home, ricerca, scheda, capitoli, lettore e immagini.
+- **Prova su iPhone** delle altre 11 fonti (MangaWorld confermata il 22 dicembre 2026): Home, ricerca, scheda, capitoli, lettore e immagini.
 - **Hasta Team e DDT:** percorso Cloudflare completo mai provato su iPhone (banner, verifica, cookie riusati).
-- **MangaWorld:** confermare su iPhone la versione `alpha.45` per il nuovo sito: Home, filtri, capitoli e lettore.
 - **BatCave e Network Gateway:** confermare su iPhone; provare la rotta immagini con Docker e Caddy reali da Tascabile E-Ink.
 
 Togliere un punto quando il proprietario conferma la prova.
