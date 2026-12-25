@@ -3,9 +3,7 @@ import {
   ContentRating,
   DiscoverSectionType,
   Form,
-  PaperbackInterceptor,
   Section,
-  ToggleRow,
   type Chapter,
   type ChapterDetails,
   type ChapterProviding,
@@ -17,7 +15,6 @@ import {
   type Metadata,
   type PagedResults,
   type Request,
-  type Response,
   type SearchQuery,
   type SearchResultItem,
   type SearchResultsProviding,
@@ -33,6 +30,8 @@ import {
   relativeDateIt,
   shortSummary,
 } from "../common/discover";
+import { SwitchRow, readSwitch } from "../common/formRows";
+import { SiteInterceptor } from "../common/interceptors";
 import { NetworkGateway } from "../common/networkGateway";
 import { NetworkGatewayControls } from "../common/networkGatewayForm";
 import { RequestCache } from "../common/requestCache";
@@ -54,7 +53,7 @@ const CATALOG_PAGE_SIZE = 100;
 const MAX_CATALOG_PAGES = 20;
 
 function hideAdult(): boolean {
-  return Application.getState(HIDE_ADULT_KEY) === true;
+  return readSwitch(HIDE_ADULT_KEY, false);
 }
 
 function rating(comic: JuinComic): ContentRating {
@@ -62,6 +61,15 @@ function rating(comic: JuinComic): ContentRating {
 }
 
 class JuinJutsuSettingsForm extends Form {
+  private readonly hideAdult = new SwitchRow(
+    {
+      id: "hide_adult",
+      stateKey: HIDE_ADULT_KEY,
+      title: "Nascondi contenuti per adulti",
+      enabled: false,
+    },
+    () => this.reloadForm(),
+  );
   private readonly gatewayControls: NetworkGatewayControls;
 
   constructor(source: JuinJutsuExtension) {
@@ -80,45 +88,21 @@ class JuinJutsuSettingsForm extends Form {
   override getSections() {
     return [
       Section({ id: "juinjutsu_content", footer: "Il filtro viene applicato a Home e ricerca." }, [
-        ToggleRow("hide_adult", {
-          title: "Nascondi contenuti per adulti",
-          value: hideAdult(),
-          onValueChange: Application.Selector(this as JuinJutsuSettingsForm, "updateHideAdult"),
-        }),
+        this.hideAdult.row(),
       ]),
       this.gatewayControls.section(),
     ];
   }
-
-  async updateHideAdult(value: boolean): Promise<void> {
-    Application.setState(value, HIDE_ADULT_KEY);
-    Application.invalidateDiscoverSections();
-    this.reloadForm();
-  }
 }
 
-class JuinJutsuInterceptor extends PaperbackInterceptor {
+class JuinJutsuInterceptor extends SiteInterceptor {
   constructor(private readonly gateway: NetworkGateway<JuinComic[]>) {
-    super("juinjutsu-main");
+    // Pages under /content/ answer 403 to a foreign Referer (hotlink protection).
+    super("juinjutsu-main", BASE_URL);
   }
 
   override async interceptRequest(request: Request): Promise<Request> {
-    if (this.gateway.isGatewayRequest(request)) return request;
-    // Pages under /content/ answer 403 to a foreign Referer (hotlink protection).
-    request.headers = {
-      ...request.headers,
-      referer: `${BASE_URL}/`,
-      "user-agent": await Application.getDefaultUserAgent(),
-    };
-    return request;
-  }
-
-  override async interceptResponse(
-    _request: Request,
-    _response: Response,
-    data: ArrayBuffer,
-  ): Promise<ArrayBuffer> {
-    return data;
+    return this.gateway.isGatewayRequest(request) ? request : super.interceptRequest(request);
   }
 }
 
@@ -138,7 +122,7 @@ class JuinJutsuExtension
     bufferInterval: 1,
     ignoreImages: true,
   });
-  private readonly cache = new RequestCache<string>();
+  private readonly cache = new RequestCache();
 
   async initialise(): Promise<void> {
     this.requestManager.registerInterceptor();
@@ -194,9 +178,10 @@ class JuinJutsuExtension
       };
     }
 
-    const updates = parseLatestChapters(
-      await this.fetchText(`${API_URL}/chapters/orderby/desc_created/per_page/30`, 300),
-    ).filter((update) => !(hideAdult() && update.comic.adult));
+    const latest = `${API_URL}/chapters/orderby/desc_created/per_page/30`;
+    const updates = (await this.fetch(latest, 300, parseLatestChapters)).filter(
+      (update) => !(hideAdult() && update.comic.adult),
+    );
 
     if (section.id === "juinjutsu_latest") {
       return {
@@ -254,7 +239,7 @@ class JuinJutsuExtension
   }
 
   async getMangaDetails(mangaId: string): Promise<SourceManga> {
-    const { comic, chapters } = parseComicDetails(await this.fetchComic(mangaId));
+    const { comic, chapters } = await this.fetchComic(mangaId);
     const latest = chapters[0];
     return {
       mangaId,
@@ -278,7 +263,7 @@ class JuinJutsuExtension
   }
 
   async getChapters(sourceManga: SourceManga): Promise<Chapter[]> {
-    const { chapters } = parseComicDetails(await this.fetchComic(sourceManga.mangaId));
+    const { chapters } = await this.fetchComic(sourceManga.mangaId);
     return chapters.map((chapter, index) => ({
       chapterId: chapter.chapterId,
       sourceManga,
@@ -292,9 +277,8 @@ class JuinJutsuExtension
   }
 
   async getChapterDetails(chapter: Chapter): Promise<ChapterDetails> {
-    const pages = parseChapterPages(
-      await this.fetchText(`${API_URL}/chapter/id/${chapter.chapterId}`, 0),
-    );
+    const url = `${API_URL}/chapter/id/${chapter.chapterId}`;
+    const pages = await this.fetch(url, 0, parseChapterPages);
     if (pages.length === 0) throw new Error("Juin Jutsu: nessuna pagina in questo capitolo.");
     return { id: chapter.chapterId, mangaId: chapter.sourceManga.mangaId, pages };
   }
@@ -314,7 +298,7 @@ class JuinJutsuExtension
         this.loadCatalogPages(CATALOG_PAGE_SIZE, async (page) => {
           const url = `${API_URL}/comics/per_page/${CATALOG_PAGE_SIZE}/page/${page}`;
           // The API answers 404 past the last page, but the first one always exists.
-          return parseComicList(await this.fetchText(url, 1_800, page > 1));
+          return this.fetch(url, 1_800, parseComicList, page > 1);
         }),
     );
     return comics
@@ -336,18 +320,27 @@ class JuinJutsuExtension
     throw new Error("Juin Jutsu: catalogo incompleto.");
   }
 
-  private fetchComic(mangaId: string): Promise<string> {
-    return this.fetchText(`${API_URL}/comic/stub/${encodeURIComponent(mangaId)}`, 120);
+  private fetchComic(mangaId: string): Promise<ReturnType<typeof parseComicDetails>> {
+    const url = `${API_URL}/comic/stub/${encodeURIComponent(mangaId)}`;
+    return this.fetch(url, 120, parseComicDetails);
   }
 
-  /** `allowNotFound` turns the API's 404 past the last catalogue page into an empty list. */
-  private fetchText(url: string, cacheSeconds: number, allowNotFound = false): Promise<string> {
+  /**
+   * Parsed before caching: an unreadable answer is not kept, so a retry asks again.
+   * `allowNotFound` turns the API's 404 past the last catalogue page into an empty list.
+   */
+  private fetch<T>(
+    url: string,
+    cacheSeconds: number,
+    parse: (body: string) => T,
+    allowNotFound = false,
+  ): Promise<T> {
     return this.cache.get(url, cacheSeconds, async () => {
       const [response, data] = await Application.scheduleRequest({ url, method: "GET" });
-      if (response.status === 404 && allowNotFound) return '{"comics":[]}';
+      if (response.status === 404 && allowNotFound) return parse('{"comics":[]}');
       if (response.status === 404) throw new Error("Juin Jutsu: contenuto non trovato.");
       if (response.status >= 400) throw new Error(`Juin Jutsu HTTP ${response.status}`);
-      return Application.arrayBufferToUTF8String(data);
+      return parse(Application.arrayBufferToUTF8String(data));
     });
   }
 }

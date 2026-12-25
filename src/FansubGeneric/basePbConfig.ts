@@ -8,7 +8,7 @@ import {
 import { BADGES } from "../common/badges";
 
 export const basePbConfig = {
-  version: "1.4.0",
+  version: "1.4.1",
   icon: "icon.png",
   language: "it",
   capabilities: [

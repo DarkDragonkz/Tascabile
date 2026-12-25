@@ -4,7 +4,6 @@
 
 import {
   BasicRateLimiter,
-  DiscoverSectionType,
   type AdvancedSearchForm,
   type Chapter,
   type ChapterDetails,
@@ -26,6 +25,7 @@ import {
 } from "@paperback/types";
 
 import { INFO_SYMBOLS, detailInfo, infoItems, shortSummary } from "../common/discover";
+import { readSwitch } from "../common/formRows";
 import { filters } from "./filters";
 import { Forms } from "./forms";
 import type {
@@ -62,78 +62,11 @@ import {
   visibleRating,
 } from "./preferences";
 import { MangaWorldAdvancedSearchForm } from "./search";
+import { HOME_SECTIONS } from "./sections";
 import { SeriesGenres } from "./seriesGenres";
 
 type Items = PagedResults<DiscoverSectionItem>;
 type RatedCard<T> = T & { contentRating: ContentRating | undefined };
-
-/** Home sections with their setting; "Per te" also needs at least one favourite genre. */
-const SECTIONS: (DiscoverSection & { setting: string; enabledByDefault: boolean })[] = [
-  {
-    id: "popular_section",
-    title: "In tendenza",
-    subtitle: "I capitoli più letti",
-    type: DiscoverSectionType.featured,
-    setting: "popular_section_enabled",
-    enabledByDefault: true,
-  },
-  {
-    id: "updated_section",
-    title: "Ultimi capitoli",
-    subtitle: "Ultimi capitoli pubblicati",
-    type: DiscoverSectionType.chapterUpdates,
-    setting: "update_section_enabled",
-    enabledByDefault: true,
-  },
-  {
-    id: "new_fav_type_section",
-    title: "Per te",
-    subtitle: "Nuove aggiunte dei tuoi generi preferiti",
-    type: DiscoverSectionType.simpleCarousel,
-    setting: "fav_section_enabled",
-    enabledByDefault: true,
-  },
-  {
-    id: "new_manga_section",
-    title: "Nuove aggiunte",
-    subtitle: "Le serie aggiunte più di recente",
-    type: DiscoverSectionType.simpleCarousel,
-    setting: "new_section_enabled",
-    enabledByDefault: true,
-  },
-  {
-    id: "mese_section",
-    title: "Più letti del mese",
-    subtitle: "I più letti del mese su MangaWorld",
-    type: DiscoverSectionType.prominentCarousel,
-    setting: "mese_section_enabled",
-    enabledByDefault: true,
-  },
-  {
-    id: "most_read_section",
-    title: "Più letti",
-    subtitle: "I titoli più popolari",
-    type: DiscoverSectionType.simpleCarousel,
-    setting: "most_read_section_enabled",
-    enabledByDefault: false,
-  },
-  {
-    id: "type_section",
-    title: "Esplora per tipologia",
-    subtitle: "Manga, manhwa, manhua e altro",
-    type: DiscoverSectionType.genres,
-    setting: "type_section_enabled",
-    enabledByDefault: true,
-  },
-  {
-    id: "genre_section",
-    title: "Esplora per genere",
-    subtitle: "Trova nuovi titoli per genere",
-    type: DiscoverSectionType.genres,
-    setting: "genre_section_enabled",
-    enabledByDefault: true,
-  },
-];
 
 export class MangaWorldSource
   implements
@@ -281,9 +214,9 @@ export class MangaWorldSource
   // Home
 
   async getDiscoverSections(): Promise<DiscoverSection[]> {
-    return SECTIONS.filter(
-      ({ id, setting, enabledByDefault }) =>
-        ((Application.getState(setting) as boolean | undefined) ?? enabledByDefault) &&
+    return HOME_SECTIONS.filter(
+      ({ id, stateKey, enabled }) =>
+        readSwitch(stateKey, enabled) &&
         (id !== "new_fav_type_section" || getFavoriteGenres().length > 0),
     ).map(({ id, title, subtitle, type }) => ({ id, title, subtitle, type }));
   }
@@ -538,7 +471,7 @@ function firstNumber(name: string): number | undefined {
 export function trendingChapters(names: string[]): string {
   const [first = ""] = names;
   if (names.length < 2) return first;
-  const numbers = names.map((name) => Number(name.match(/\d+(?:\.\d+)?/u)?.[0]));
+  const numbers = names.map((name) => firstNumber(name) ?? NaN);
   if (numbers.every(Number.isFinite)) {
     const min = Math.min(...numbers);
     const max = Math.max(...numbers);

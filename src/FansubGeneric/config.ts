@@ -1,3 +1,4 @@
+import { readSwitch } from "../common/formRows";
 import type { CatalogSort, ComicFilter } from "./catalog";
 
 /** What each reader decides for itself: Home sections, their switches and the search filters. */
@@ -28,12 +29,12 @@ export interface HomeSection {
   fallbackLabel?: string;
   /** Never shown while adult series are hidden. */
   adultOnly?: boolean;
-  /** Settings switch; sections without one are always shown. */
+  /** Settings switch, titled like the section; sections without one are always shown. */
   toggle?: {
-    rowId: string;
+    id: string;
     /** `Application.getState` key: changing it would lose the user's choice. */
     stateKey: string;
-    title: string;
+    /** The section's own subtitle by default. */
     subtitle?: string;
     /** Shown until the user decides otherwise; true by default. */
     enabled?: boolean;
@@ -47,11 +48,10 @@ export interface SearchFilter {
   options: { id: string; title: string; filter?: ComicFilter }[];
 }
 
-export function readSwitch(stateKey: string, fallback: boolean): boolean {
-  const value = Application.getState(stateKey);
-  return typeof value === "boolean" ? value : fallback;
-}
-
 export function hideAdultKey(config: FansubConfig): string {
   return `${config.key}.ui.hideAdult`;
+}
+
+export function hideAdult(config: FansubConfig): boolean {
+  return readSwitch(hideAdultKey(config), false);
 }

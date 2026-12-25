@@ -197,6 +197,13 @@ await test(
       name: "FansubResponseError",
       message: /pagina HTML/u,
     });
+    // That answer is not cached: the next attempt asks the site again.
+    handler = () => catalog(COMIC("Berserk"));
+    const { items } = await lupi.getDiscoverSectionItems({ id: "lupi_archive" }, undefined);
+    assert.deepEqual(
+      items.map(({ title }) => title),
+      ["Berserk"],
+    );
     // A challenged image does not open the banner (only API calls do).
     handler = () => CHALLENGE;
     const [response] = await Application.scheduleRequest({
@@ -511,6 +518,145 @@ await test(
     Application.setState(String(Date.now() / 1000 - 8 * 86_400), "last-filter-fetch-2");
     assert.equal((await world.getSettingsForm()).getSections()[0].footer, undefined);
     assert.deepEqual(await world.getSortingOptions(), [{ id: "a", label: ".sort" }]);
+  },
+);
+
+/** Flips every switch of a form, page by page, and returns the preferences written. */
+async function flipSwitches(form) {
+  const written = [];
+  const setState = Application.setState;
+  Application.setState = (value, key) => {
+    written.push([key, value]);
+    setState(value, key);
+  };
+  const rows = () => form.getSections().flatMap((section) => section.items);
+  for (const { id } of rows().filter((item) => typeof item.value === "boolean")) {
+    const row = rows().find((item) => item.id === id);
+    await Application.SelectorRegistry.selector(row.onValueChange)(!row.value);
+    assert.equal(rows().find((item) => item.id === id).value, !row.value);
+  }
+  Application.setState = setState;
+  return Object.fromEntries(written);
+}
+
+await test(
+  "MangaWorld: the settings keep their preference keys and defaults",
+  { skip: !sources.MangaWorld && "MangaWorld missing" },
+  async () => {
+    const world = sources.MangaWorld;
+    await install(world);
+    for (const key of [".genres", ".type", ".status", ".sort", ".year"]) {
+      Application.setState(JSON.stringify([{ id: "a", value: "A" }]), key);
+    }
+    Application.setState(String(Date.now() / 1000), "last-filter-fetch-2");
+    const pages = Object.fromEntries(
+      (await world.getSettingsForm()).getSections()[0].items.map(({ id, form }) => [id, form]),
+    );
+    const ids = async () => (await world.getDiscoverSections()).map(({ id }) => id);
+    const row = (page, id) =>
+      pages[page]
+        .getSections()
+        .flatMap((section) => section.items)
+        .find((item) => item.id === id);
+
+    for (const [page, key, max] of [
+      ["home_settings", "fav_tags_new", 1],
+      ["search_settings", "def_type", 1],
+      ["content_settings", "hide_type", 1],
+    ]) {
+      const { params } = row(page, key).form;
+      assert.equal(params.maxItemCount, max);
+      await Application.SelectorRegistry.selector(params.onValueChange)(["a"]);
+      assert.deepEqual(Application.getState(key), ["a"]);
+      assert.deepEqual(row(page, key).form.params.value, ["a"]);
+    }
+    assert.deepEqual(await ids(), [
+      "popular_section",
+      "updated_section",
+      "new_fav_type_section",
+      "new_manga_section",
+      "mese_section",
+      "type_section",
+      "genre_section",
+    ]);
+    assert.deepEqual(await flipSwitches(pages.home_settings), {
+      popular_section_enabled: false,
+      update_section_enabled: false,
+      fav_section_enabled: false,
+      new_section_enabled: false,
+      mese_section_enabled: false,
+      most_read_section_enabled: true,
+      type_section_enabled: false,
+      genre_section_enabled: false,
+    });
+    assert.deepEqual(await ids(), ["most_read_section"]);
+    // Without "Per te" its genres are hidden; a hidden genre leaves the favourites too.
+    assert.equal(row("home_settings", "fav_tags_new").isHidden, true);
+  },
+);
+
+const COMICS_HOME = {
+  Batcave: {
+    sections: ["latest", "top_rated", "most_read", "recently_added"],
+    preferences: [
+      "batcave.ui.latest",
+      "batcave.ui.topRated",
+      "batcave.ui.mostRead",
+      "batcave.ui.recentlyAdded",
+    ],
+  },
+  ReadComicsOnline: {
+    sections: ["latest_section", "popular_section"],
+    preferences: ["readComicsOnline.ui.latest", "readComicsOnline.ui.popular"],
+  },
+};
+
+for (const [name, { sections, preferences }] of Object.entries(COMICS_HOME)) {
+  await test(
+    `${name}: Home sections, preferences and reset`,
+    { skip: !sources[name] && `${name} missing` },
+    async () => {
+      const source = sources[name];
+      await install(source);
+      const ids = async () => (await source.getDiscoverSections()).map(({ id }) => id);
+      assert.deepEqual(await ids(), sections);
+      const form = await source.getSettingsForm();
+      const written = await flipSwitches(form);
+      delete written["tascabile.networkGateway.enabled"];
+      assert.deepEqual(written, Object.fromEntries(preferences.map((key) => [key, false])));
+      assert.deepEqual(await ids(), []);
+      const reset = form.getSections()[0].items.find(({ id }) => id === "reset_home");
+      await Application.SelectorRegistry.selector(reset.onSelect)();
+      assert.deepEqual(await ids(), sections);
+      source.gateway?.reset();
+    },
+  );
+}
+
+await test(
+  "AnimeShinigami: a Home without series is an error, a missing genre list is asked again",
+  { skip: !sources.AnimeShinigami && "AnimeShinigami missing" },
+  async () => {
+    const source = sources.AnimeShinigami;
+    await install(source);
+    handler = () => ({ body: "<html><p>Manutenzione</p></html>" });
+    const { id } = (await source.getDiscoverSections())[2];
+    await assert.rejects(source.getDiscoverSectionItems({ id }, undefined), /non riconosciuto/u);
+    const filterRows = async () =>
+      (await source.getAdvancedSearchForm({ title: "", metadata: {} })).getSections()[0].items;
+    assert.deepEqual(
+      (await filterRows()).map((row) => row.id),
+      ["status"],
+    );
+    handler = () => ({
+      body: '<input type="checkbox" name="genre[]" id="g" value="azione"><label for="g">Azione (3)</label>',
+    });
+    const [genres] = await filterRows();
+    assert.deepEqual(genres.form.params.options, [{ id: "azione", title: "Azione" }]);
+    // Once read, the list is remembered.
+    const requests = fetched.length;
+    await filterRows();
+    assert.equal(fetched.length, requests);
   },
 );
 

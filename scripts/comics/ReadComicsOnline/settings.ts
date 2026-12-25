@@ -1,13 +1,38 @@
-import { ButtonRow, Form, InputRow, LabelRow, Section, ToggleRow } from "@paperback/types";
+import {
+  ButtonRow,
+  DiscoverSectionType,
+  Form,
+  InputRow,
+  LabelRow,
+  Section,
+  type DiscoverSection,
+} from "@paperback/types";
 
+import { SwitchRow, readSwitch } from "../common/formRows";
 import { BASE_URL_KEY, currentBaseUrl } from "../utils/mmrcms/settings";
 
-const LATEST_KEY = "readComicsOnline.ui.latest";
-const POPULAR_KEY = "readComicsOnline.ui.popular";
+/** Home sections in order, each with the row and the preference that show or hide it. */
+const HOME_SECTIONS: (DiscoverSection & { rowId: string; stateKey: string })[] = [
+  {
+    id: "latest_section",
+    title: "Latest Releases",
+    type: DiscoverSectionType.simpleCarousel,
+    rowId: "latest",
+    stateKey: "readComicsOnline.ui.latest",
+  },
+  {
+    id: "popular_section",
+    title: "Most Viewed",
+    type: DiscoverSectionType.featured,
+    rowId: "popular",
+    stateKey: "readComicsOnline.ui.popular",
+  },
+];
 
-function readBool(key: string, fallback: boolean): boolean {
-  const value = Application.getState(key);
-  return typeof value === "boolean" ? value : fallback;
+export function homeSections(): DiscoverSection[] {
+  return HOME_SECTIONS.filter(({ stateKey }) => readSwitch(stateKey)).map(
+    ({ id, title, type }) => ({ id, title, type }),
+  );
 }
 
 function currentOverride(): string {
@@ -16,19 +41,11 @@ function currentOverride(): string {
 }
 
 export class ReadComicsOnlineSettingsForm extends Form {
+  private readonly switches = HOME_SECTIONS.map(
+    ({ rowId, title, stateKey }) =>
+      new SwitchRow({ id: rowId, title, stateKey }, () => this.reloadForm()),
+  );
   private override = currentOverride();
-
-  async updateLatest(value: boolean): Promise<void> {
-    Application.setState(value, LATEST_KEY);
-    Application.invalidateDiscoverSections();
-    this.reloadForm();
-  }
-
-  async updatePopular(value: boolean): Promise<void> {
-    Application.setState(value, POPULAR_KEY);
-    Application.invalidateDiscoverSections();
-    this.reloadForm();
-  }
 
   async updateOverride(value: string): Promise<void> {
     this.override = value;
@@ -43,10 +60,7 @@ export class ReadComicsOnlineSettingsForm extends Form {
   }
 
   async resetHome(): Promise<void> {
-    Application.setState(true, LATEST_KEY);
-    Application.setState(true, POPULAR_KEY);
-    Application.invalidateDiscoverSections();
-    this.reloadForm();
+    for (const item of this.switches) await item.update(true);
   }
 
   override getSections() {
@@ -57,22 +71,7 @@ export class ReadComicsOnlineSettingsForm extends Form {
           footer: "Choose the sections you want on the source Home screen.",
         },
         [
-          ToggleRow("latest", {
-            title: "Latest Releases",
-            value: readBool(LATEST_KEY, true),
-            onValueChange: Application.Selector(
-              this as ReadComicsOnlineSettingsForm,
-              "updateLatest",
-            ),
-          }),
-          ToggleRow("popular", {
-            title: "Most Viewed",
-            value: readBool(POPULAR_KEY, true),
-            onValueChange: Application.Selector(
-              this as ReadComicsOnlineSettingsForm,
-              "updatePopular",
-            ),
-          }),
+          ...this.switches.map((item) => item.row()),
           ButtonRow("reset_home", {
             title: "Reset Home",
             onSelect: Application.Selector(this as ReadComicsOnlineSettingsForm, "resetHome"),

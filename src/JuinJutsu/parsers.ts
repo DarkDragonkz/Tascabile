@@ -1,6 +1,7 @@
 // Juin Jutsu Team runs FoOlSlide, whose JSON reader API (/api/reader/…) exposes the
 // catalogue, the latest chapters, each series with its chapters and each chapter's pages.
 // Parsing stays free of Paperback runtime calls so it can be tested offline.
+import { searchKey } from "../common/text";
 
 export const BASE_URL = "https://www.juinjutsureader.ovh";
 export const API_URL = `${BASE_URL}/api/reader`;
@@ -186,8 +187,7 @@ export function parseChapterPages(raw: string): string[] {
 
 /** Case- and accent-insensitive title match used by the local search. */
 export function matchesQuery(comic: JuinComic, query: string): boolean {
-  const needle = normalize(query);
-  return !needle || normalize(`${comic.title} ${comic.author} ${comic.artist}`).includes(needle);
+  return searchKey(`${comic.title} ${comic.author} ${comic.artist}`).includes(searchKey(query));
 }
 
 /** FoOlSlide dates are "YYYY-MM-DD HH:MM:SS" in Italian time; the zero date means unknown. */
@@ -260,15 +260,6 @@ function decodeEntities(text: string): string {
     .replace(/&lt;/gu, "<")
     .replace(/&gt;/gu, ">")
     .replace(/&amp;/gu, "&");
-}
-
-function normalize(text: string): string {
-  return text
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase()
-    .replace(/\s+/gu, " ")
-    .trim();
 }
 
 function https(url: string): string {

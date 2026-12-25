@@ -27,9 +27,8 @@ export const PhoenixScans = new FansubExtension({
       filter: isFresh,
       fallbackLabel: "Serie aggiornata",
       toggle: {
-        rowId: "fresh",
+        id: "fresh",
         stateKey: "phoenix.ui.showFresh",
-        title: "Serie calde",
         subtitle: "Aggiornate negli ultimi 120 giorni",
       },
     },
@@ -40,10 +39,8 @@ export const PhoenixScans = new FansubExtension({
       layout: "covers",
       sort: "title_asc",
       toggle: {
-        rowId: "catalog",
+        id: "catalog",
         stateKey: "phoenix.ui.showCatalog",
-        title: "Catalogo Phoenix",
-        subtitle: "Tutte le serie in ordine alfabetico",
       },
     },
     {
@@ -55,9 +52,8 @@ export const PhoenixScans = new FansubExtension({
       filter: isAdult,
       adultOnly: true,
       toggle: {
-        rowId: "adult_section",
+        id: "adult_section",
         stateKey: "phoenix.ui.showAdultSection",
-        title: "Contenuti 18+",
         subtitle: "Solo se i contenuti per adulti non sono nascosti",
         enabled: false,
       },

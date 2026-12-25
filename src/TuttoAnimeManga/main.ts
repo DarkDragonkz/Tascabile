@@ -38,9 +38,8 @@ export const TuttoAnimeManga = new FansubExtension({
       filter: isClassic,
       fallbackLabel: "Classico TAM",
       toggle: {
-        rowId: "classics",
+        id: "classics",
         stateKey: "tam.ui.showClassics",
-        title: "Classici TAM",
         subtitle: "One Piece, Naruto, Bleach, Conan e altri titoli storici",
       },
     },
@@ -51,10 +50,8 @@ export const TuttoAnimeManga = new FansubExtension({
       layout: "covers",
       sort: "title_asc",
       toggle: {
-        rowId: "archive",
+        id: "archive",
         stateKey: "tam.ui.showArchive",
-        title: "Archivio completo",
-        subtitle: "Tutte le serie in ordine alfabetico",
       },
     },
   ],

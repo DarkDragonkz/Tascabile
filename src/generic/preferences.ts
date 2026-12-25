@@ -24,7 +24,7 @@ export function normalizeFilterValue(value: string): string {
     .replace(/^-+|-+$/gu, "");
 }
 
-function listSetting(key: string): string[] {
+export function listSetting(key: string): string[] {
   return (Application.getState(key) as string[] | undefined) ?? [];
 }
 

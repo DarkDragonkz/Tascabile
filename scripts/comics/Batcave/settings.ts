@@ -1,19 +1,54 @@
-import { ButtonRow, Form, Section, ToggleRow } from "@paperback/types";
+import {
+  ButtonRow,
+  DiscoverSectionType,
+  Form,
+  Section,
+  type DiscoverSection,
+} from "@paperback/types";
 
+import { SwitchRow, readSwitch } from "../common/formRows";
 import type { SourceGateway } from "../common/networkGateway";
 import { NetworkGatewayControls } from "../common/networkGatewayForm";
 
-const LATEST_KEY = "batcave.ui.latest";
-const TOP_RATED_KEY = "batcave.ui.topRated";
-const MOST_READ_KEY = "batcave.ui.mostRead";
-const RECENTLY_ADDED_KEY = "batcave.ui.recentlyAdded";
+/** Home sections in order, each with the preference that shows or hides it. */
+const HOME_SECTIONS: (DiscoverSection & { stateKey: string })[] = [
+  {
+    id: "latest",
+    title: "Latest Updates",
+    type: DiscoverSectionType.simpleCarousel,
+    stateKey: "batcave.ui.latest",
+  },
+  {
+    id: "top_rated",
+    title: "Top Rated",
+    type: DiscoverSectionType.featured,
+    stateKey: "batcave.ui.topRated",
+  },
+  {
+    id: "most_read",
+    title: "Most Read",
+    type: DiscoverSectionType.simpleCarousel,
+    stateKey: "batcave.ui.mostRead",
+  },
+  {
+    id: "recently_added",
+    title: "Recently Added",
+    type: DiscoverSectionType.simpleCarousel,
+    stateKey: "batcave.ui.recentlyAdded",
+  },
+];
 
-function readBool(key: string, fallback: boolean): boolean {
-  const value = Application.getState(key);
-  return typeof value === "boolean" ? value : fallback;
+export function homeSections(): DiscoverSection[] {
+  return HOME_SECTIONS.filter(({ stateKey }) => readSwitch(stateKey)).map(
+    ({ id, title, type }) => ({ id, title, type }),
+  );
 }
 
 export class BatCaveSettingsForm extends Form {
+  private readonly changed = () => this.reloadForm();
+  private readonly switches = HOME_SECTIONS.map(
+    ({ id, title, stateKey }) => new SwitchRow({ id, title, stateKey }, this.changed),
+  );
   private readonly gatewayControls: NetworkGatewayControls;
 
   constructor(gateway: SourceGateway) {
@@ -24,39 +59,12 @@ export class BatCaveSettingsForm extends Form {
         Application.invalidateDiscoverSections();
         this.reloadForm();
       },
-      () => this.reloadForm(),
+      this.changed,
     );
   }
 
-  private update(key: string, value: boolean): void {
-    Application.setState(value, key);
-    Application.invalidateDiscoverSections();
-    this.reloadForm();
-  }
-
-  async updateLatest(value: boolean): Promise<void> {
-    this.update(LATEST_KEY, value);
-  }
-
-  async updateTopRated(value: boolean): Promise<void> {
-    this.update(TOP_RATED_KEY, value);
-  }
-
-  async updateMostRead(value: boolean): Promise<void> {
-    this.update(MOST_READ_KEY, value);
-  }
-
-  async updateRecentlyAdded(value: boolean): Promise<void> {
-    this.update(RECENTLY_ADDED_KEY, value);
-  }
-
   async resetHome(): Promise<void> {
-    Application.setState(true, LATEST_KEY);
-    Application.setState(true, TOP_RATED_KEY);
-    Application.setState(true, MOST_READ_KEY);
-    Application.setState(true, RECENTLY_ADDED_KEY);
-    Application.invalidateDiscoverSections();
-    this.reloadForm();
+    for (const item of this.switches) await item.update(true);
   }
 
   override getSections() {
@@ -67,27 +75,7 @@ export class BatCaveSettingsForm extends Form {
           footer: "Choose the BatCave sections you want on the source Home screen.",
         },
         [
-          ToggleRow("latest", {
-            title: "Latest Updates",
-            subtitle: "Recently updated comics",
-            value: readBool(LATEST_KEY, true),
-            onValueChange: Application.Selector(this as BatCaveSettingsForm, "updateLatest"),
-          }),
-          ToggleRow("top_rated", {
-            title: "Top Rated",
-            value: readBool(TOP_RATED_KEY, true),
-            onValueChange: Application.Selector(this as BatCaveSettingsForm, "updateTopRated"),
-          }),
-          ToggleRow("most_read", {
-            title: "Most Read",
-            value: readBool(MOST_READ_KEY, true),
-            onValueChange: Application.Selector(this as BatCaveSettingsForm, "updateMostRead"),
-          }),
-          ToggleRow("recently_added", {
-            title: "Recently Added",
-            value: readBool(RECENTLY_ADDED_KEY, true),
-            onValueChange: Application.Selector(this as BatCaveSettingsForm, "updateRecentlyAdded"),
-          }),
+          ...this.switches.map((item) => item.row()),
           ButtonRow("reset_home", {
             title: "Reset BatCave Home",
             onSelect: Application.Selector(this as BatCaveSettingsForm, "resetHome"),

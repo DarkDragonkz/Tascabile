@@ -26,9 +26,8 @@ export const HastaTeam = new FansubExtension({
       filter: isCurrent,
       fallbackLabel: "Progetto recente",
       toggle: {
-        rowId: "current",
+        id: "current",
         stateKey: "hasta.ui.showCurrent",
-        title: "Progetti recenti",
         subtitle: "Serie aggiornate negli ultimi tre anni",
       },
     },
@@ -39,9 +38,8 @@ export const HastaTeam = new FansubExtension({
       layout: "covers",
       sort: "title_asc",
       toggle: {
-        rowId: "archive",
+        id: "archive",
         stateKey: "hasta.ui.showArchive",
-        title: "Archivio Hasta",
         subtitle: "Tutte le serie in ordine alfabetico",
       },
     },

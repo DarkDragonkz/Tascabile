@@ -64,7 +64,7 @@ Già esclusi, da non riproporre senza un cambiamento verificato: MangaDex, Manga
 ## 4. Architettura
 
 - Ogni fonte ha `src/<Nome>/main.ts`, `pbconfig.ts` e `static/icon.png`.
-- `src/common/`: funzioni davvero generiche (`requestCache`, `discover`, `badges`, `networkGateway`).
+- `src/common/`: funzioni davvero generiche (`requestCache`, `discover`, `formRows`, `interceptors`, `text`, `badges`, `networkGateway`).
 - `src/generic/` è il motore di **MangaWorld**, non un livello universale.
 - `server/network-gateway/`: server Node 24 opzionale, a uso personale. Contratto e sicurezza in [docs/NETWORK_GATEWAY.md](docs/NETWORK_GATEWAY.md), collaudo in [docs/NETWORK_GATEWAY_TESTING.md](docs/NETWORK_GATEWAY_TESTING.md).
 - `tests/` e `fixtures/`: test offline e pagine catturate. `tests/runtime.test.mjs` esegue le estensioni nel runtime ufficiale: usarlo per interceptor, limitatori, cookie e Cloudflare.

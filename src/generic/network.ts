@@ -2,8 +2,9 @@
 /* Copyright © 2026 Inkdex */
 /* Modifications Copyright © 2026 DarkDragonkz */
 
-import { PaperbackInterceptor, URL, type Request, type Response } from "@paperback/types";
+import { URL, type Request } from "@paperback/types";
 
+import { SiteInterceptor } from "../common/interceptors";
 import { RequestCache } from "../common/requestCache";
 
 /** Any national domain: the site has already moved from `.in` to `.mx` and `.me`. */
@@ -20,7 +21,7 @@ export interface ArchiveQuery {
 }
 
 export class Requests {
-  private readonly cache = new RequestCache<unknown>();
+  private readonly cache = new RequestCache();
 
   constructor(private readonly baseUrl: string) {}
 
@@ -48,10 +49,8 @@ export class Requests {
    * A page read once: the cache keeps the parsed result, shared by every section or screen
    * that asks for the same URL. One URL must always be read with the same parser.
    */
-  async page<T>(url: string, cacheSeconds: number, parse: (html: string) => T): Promise<T> {
-    return (await this.cache.get(url, cacheSeconds, async () =>
-      parse(await this.fetchText(url)),
-    )) as T;
+  page<T>(url: string, cacheSeconds: number, parse: (html: string) => T): Promise<T> {
+    return this.cache.get(url, cacheSeconds, async () => parse(await this.fetchText(url)));
   }
 
   async fetchText(url: string): Promise<string> {
@@ -61,35 +60,18 @@ export class Requests {
   }
 }
 
-export class MainInterceptor extends PaperbackInterceptor {
-  constructor(
-    id: string,
-    private readonly baseUrl: string,
-  ) {
-    super(id);
-  }
-
+export class MainInterceptor extends SiteInterceptor {
   override async interceptRequest(request: Request): Promise<Request> {
     const host = request.url.match(MANGAWORLD_URL);
     if (!host) return request;
     const isImage = host[1] === "cdn" || request.url.includes("/thumbs/");
     request.headers = {
       ...request.headers,
-      Accept: isImage
+      accept: isImage
         ? "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
         : "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-      "Accept-Language": "it-IT,it;q=0.9,en;q=0.7",
-      Referer: `${this.baseUrl}/`,
-      "User-Agent": await Application.getDefaultUserAgent(),
+      "accept-language": "it-IT,it;q=0.9,en;q=0.7",
     };
-    return request;
-  }
-
-  override async interceptResponse(
-    _request: Request,
-    _response: Response,
-    data: ArrayBuffer,
-  ): Promise<ArrayBuffer> {
-    return data;
+    return super.interceptRequest(request);
   }
 }

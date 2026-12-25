@@ -26,9 +26,8 @@ export const LupiTeam = new FansubExtension({
       filter: isFlagship,
       fallbackLabel: "Progetto di punta",
       toggle: {
-        rowId: "flagships",
+        id: "flagships",
         stateKey: "lupi.ui.showFlagships",
-        title: "Progetti di punta",
         subtitle: "One Piece, Berserk, Hunter × Hunter e altre serie principali",
       },
     },
@@ -39,9 +38,8 @@ export const LupiTeam = new FansubExtension({
       layout: "covers",
       sort: "title_asc",
       toggle: {
-        rowId: "archive",
+        id: "archive",
         stateKey: "lupi.ui.showArchive",
-        title: "Archivio del branco",
         subtitle: "Tutte le serie in ordine alfabetico",
       },
     },

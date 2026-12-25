@@ -351,7 +351,7 @@ export abstract class GatewayConnection {
 
 /** Juin Jutsu: catalogue and local search through an authorized FoOlSlide endpoint. */
 export class NetworkGateway<T> extends GatewayConnection {
-  private readonly cache = new RequestCache<T>();
+  private readonly cache = new RequestCache();
 
   constructor() {
     // One request at a time, as before the shared base existed.
@@ -392,6 +392,10 @@ export class NetworkGateway<T> extends GatewayConnection {
     }
     return nativeLoad();
   }
+}
+
+function httpsHost(url: string): string {
+  return /^https:\/\/([^/?#:@]+)(?:[/?#]|$)/iu.exec(url)?.[1]?.toLowerCase() ?? "";
 }
 
 const FORWARDED_HEADERS = ["content-type", "accept", "referer", "x-requested-with"];
@@ -440,8 +444,7 @@ export class SourceGateway extends GatewayConnection {
     if (method !== "GET" && method !== "POST") return false;
     if (request.body !== undefined && typeof request.body !== "string") return false;
     if (method === "GET" && request.body !== undefined) return false;
-    const host = /^https:\/\/([^/?#:@]+)(?:[/?#]|$)/iu.exec(request.url)?.[1]?.toLowerCase();
-    return host !== undefined && this.hosts.includes(host);
+    return this.hosts.includes(httpsHost(request.url));
   }
 
   async schedule(request: Request): Promise<[Response, ArrayBuffer]> {
@@ -486,8 +489,7 @@ export class SourceGateway extends GatewayConnection {
       throw this.invalid();
     }
     const finalUrl =
-      typeof data.url === "string" &&
-      this.hosts.includes(/^https:\/\/([^/?#:@]+)(?:[/?#]|$)/iu.exec(data.url)?.[1] ?? "")
+      typeof data.url === "string" && this.hosts.includes(httpsHost(data.url))
         ? data.url
         : request.url;
     const contentType = data.headers["content-type"];

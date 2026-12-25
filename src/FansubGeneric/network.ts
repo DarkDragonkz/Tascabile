@@ -83,7 +83,7 @@ export class MainInterceptor extends PaperbackInterceptor {
 }
 
 export class APIRequests {
-  private readonly cache = new RequestCache<string>();
+  private readonly cache = new RequestCache();
 
   constructor(public readonly apiBaseUrl: string) {}
 
@@ -91,11 +91,12 @@ export class APIRequests {
     this.cache.clear();
   }
 
-  private async fetchText(url: string, cacheSeconds: number): Promise<string> {
+  /** Parsed before caching: an unreadable answer is not kept, so a retry asks again. */
+  private fetch<T>(url: string, cacheSeconds: number, parse: (body: string) => T): Promise<T> {
     return this.cache.get(url, cacheSeconds, async () => {
       const [response, data] = await Application.scheduleRequest({ url, method: "GET" });
       if (response.status >= 400) throw new Error(`HTTP ${response.status}: ${url}`);
-      return Application.arrayBufferToUTF8String(data);
+      return parse(Application.arrayBufferToUTF8String(data));
     });
   }
 
@@ -106,18 +107,16 @@ export class APIRequests {
   }
 
   /** The whole catalogue (`/comics`): one request serves the Home and every search. */
-  async catalog(): Promise<ComicListItem[]> {
-    return parseComicList(await this.fetchText(this.url("comics"), 300));
+  catalog(): Promise<ComicListItem[]> {
+    return this.fetch(this.url("comics"), 300, parseComicList);
   }
 
-  async comic(slug: string): Promise<ComicDetail> {
-    return parseComicDetail(
-      await this.fetchText(this.url("comics", encodeURIComponent(slug)), 120),
-    );
+  comic(slug: string): Promise<ComicDetail> {
+    return this.fetch(this.url("comics", encodeURIComponent(slug)), 120, parseComicDetail);
   }
 
   /** `chapterId` is the chapter's API path (`/read/<slug>/it/vol/1/ch/2`). */
-  async getChapterPages(chapterId: string): Promise<string[]> {
-    return parseChapterPages(await this.fetchText(this.url(chapterId), 180));
+  getChapterPages(chapterId: string): Promise<string[]> {
+    return this.fetch(this.url(chapterId), 180, parseChapterPages);
   }
 }

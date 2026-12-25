@@ -25,9 +25,10 @@ import {
 } from "@paperback/types";
 
 import { INFO_SYMBOLS, infoItems, relativeDateIt } from "../common/discover";
+import { readSwitch } from "../common/formRows";
 import { comicDate, isAdult, sortCatalog, type CatalogSort } from "./catalog";
 import { chapterLabel, matchesQuery } from "./chapters";
-import { hideAdultKey, readSwitch, type FansubConfig, type HomeSection } from "./config";
+import { hideAdult, type FansubConfig, type HomeSection } from "./config";
 import { FansubSearchForm, FansubSettingsForm, type FansubSearchMeta } from "./forms";
 import type { ComicListItem } from "./models";
 import { APIRequests, MainInterceptor } from "./network";
@@ -110,8 +111,8 @@ export class FansubExtension
     return this.config.sections
       .filter(
         ({ toggle, adultOnly }) =>
-          !(adultOnly && this.hideAdult()) &&
-          (!toggle || readSwitch(toggle.stateKey, toggle.enabled ?? true)),
+          !(adultOnly && hideAdult(this.config)) &&
+          (!toggle || readSwitch(toggle.stateKey, toggle.enabled)),
       )
       .map(({ id, title, subtitle, layout }) => ({
         id,
@@ -196,13 +197,9 @@ export class FansubExtension
     this.requestManager.clearCache();
   }
 
-  private hideAdult(): boolean {
-    return readSwitch(hideAdultKey(this.config), false);
-  }
-
   private async loadCatalog(): Promise<ComicListItem[]> {
     const comics = await this.requestManager.catalog();
-    return this.hideAdult() ? comics.filter((comic) => !isAdult(comic)) : comics;
+    return hideAdult(this.config) ? comics.filter((comic) => !isAdult(comic)) : comics;
   }
 
   // Full-size covers reach several MB; lists use the site's 150px thumbnail.

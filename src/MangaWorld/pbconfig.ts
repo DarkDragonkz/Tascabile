@@ -10,7 +10,7 @@ export default {
   name: "MangaWorld",
   description:
     "Ampio catalogo italiano di manga, manhwa e manhua: In tendenza, ultimi capitoli, generi preferiti, ricerca avanzata e reader con tutte le pagine del capitolo.",
-  version: "1.0.0-alpha.45",
+  version: "1.0.0-alpha.46",
   icon: "icon.png",
   language: "it",
   contentRating: ContentRating.EVERYONE,

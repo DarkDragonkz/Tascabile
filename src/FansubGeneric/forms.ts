@@ -4,12 +4,11 @@ import {
   Form,
   LabelRow,
   Section,
-  SelectRow,
-  ToggleRow,
   type JSONObject,
 } from "@paperback/types";
 
-import { hideAdultKey, readSwitch, type FansubConfig } from "./config";
+import { ChoiceRow, SwitchRow } from "../common/formRows";
+import { hideAdultKey, type FansubConfig } from "./config";
 
 /** Saved by Paperback with the user's searches: option IDs by filter, plus `sort`. */
 export type FansubSearchMeta = Record<string, string[]>;
@@ -21,35 +20,8 @@ const SORT_OPTIONS = [
   { id: "author", title: "Autore A-Z" },
 ];
 
-// Paperback calls a row back by object and method name, so each row has an object of its own.
-class Choice {
-  constructor(
-    private readonly id: string,
-    private readonly title: string,
-    private readonly options: { id: string; title: string }[],
-    public value: string[],
-    private readonly onChange: () => void,
-  ) {}
-
-  async update(value: string[]): Promise<void> {
-    this.value = value;
-    this.onChange();
-  }
-
-  row() {
-    return SelectRow(this.id, {
-      title: this.title,
-      value: this.value,
-      options: this.options,
-      minItemCount: 1,
-      maxItemCount: 1,
-      onValueChange: Application.Selector(this as Choice, "update"),
-    });
-  }
-}
-
 export class FansubSearchForm extends AdvancedSearchForm {
-  private readonly choices: Map<string, Choice>;
+  private readonly choices: Map<string, ChoiceRow>;
 
   constructor(
     private readonly config: FansubConfig,
@@ -61,9 +33,9 @@ export class FansubSearchForm extends AdvancedSearchForm {
       title: string,
       options: { id: string; title: string }[],
       fallback: string,
-    ): [string, Choice] => [
+    ): [string, ChoiceRow] => [
       id,
-      new Choice(
+      new ChoiceRow(
         id,
         title,
         options.map((option) => ({ id: option.id, title: option.title })),
@@ -95,34 +67,10 @@ export class FansubSearchForm extends AdvancedSearchForm {
   }
 }
 
-class Switch {
-  constructor(
-    private readonly rowId: string,
-    private readonly stateKey: string,
-    private readonly text: { title: string; subtitle?: string },
-    private readonly enabled: boolean,
-    private readonly onChange: () => void,
-  ) {}
-
-  async update(value: boolean): Promise<void> {
-    Application.setState(value, this.stateKey);
-    Application.invalidateDiscoverSections();
-    this.onChange();
-  }
-
-  row() {
-    return ToggleRow(this.rowId, {
-      ...this.text,
-      value: readSwitch(this.stateKey, this.enabled),
-      onValueChange: Application.Selector(this as Switch, "update"),
-    });
-  }
-}
-
 export class FansubSettingsForm extends Form {
   private status = "Nessuna verifica eseguita";
-  private readonly home: Switch[];
-  private readonly hideAdult: Switch;
+  private readonly home: SwitchRow[];
+  private readonly hideAdult: SwitchRow;
 
   constructor(
     private readonly config: FansubConfig,
@@ -130,22 +78,16 @@ export class FansubSettingsForm extends Form {
   ) {
     super();
     const changed = () => this.reloadForm();
-    this.home = config.sections.flatMap(({ toggle }) =>
-      toggle
-        ? new Switch(
-            toggle.rowId,
-            toggle.stateKey,
-            { title: toggle.title, subtitle: toggle.subtitle },
-            toggle.enabled ?? true,
-            changed,
-          )
-        : [],
+    this.home = config.sections.flatMap(({ title, subtitle, toggle }) =>
+      toggle ? new SwitchRow({ title, subtitle, ...toggle }, changed) : [],
     );
-    this.hideAdult = new Switch(
-      "hide_adult",
-      hideAdultKey(config),
-      { title: "Nascondi contenuti per adulti" },
-      false,
+    this.hideAdult = new SwitchRow(
+      {
+        id: "hide_adult",
+        stateKey: hideAdultKey(config),
+        title: "Nascondi contenuti per adulti",
+        enabled: false,
+      },
       changed,
     );
   }

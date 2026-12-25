@@ -2,52 +2,74 @@
 /* Copyright © 2026 Inkdex */
 /* Modifications Copyright © 2026 DarkDragonkz */
 
-import {
-  ButtonRow,
-  Form,
-  LabelRow,
-  NavigationRow,
-  Section,
-  SelectRow,
-  ToggleRow,
-} from "@paperback/types";
+import { ButtonRow, Form, LabelRow, NavigationRow, Section, SelectRow } from "@paperback/types";
 
+import { SwitchRow } from "../common/formRows";
 import { filters } from "./filters";
 import type { MangaWorldSource } from "./main";
+import type { OptionItem } from "./models";
 import { parseHome } from "./parsers";
-import { isGenreHidden } from "./preferences";
+import { isGenreHidden, listSetting } from "./preferences";
+import { HOME_SECTIONS } from "./sections";
 
-function optionList(items: { id: string; value: string }[]) {
-  return items.map(({ id, value }) => ({ id, title: value }));
+type Row = ReturnType<SwitchRow["row"]> | ReturnType<ListRow["row"]>;
+
+/** A saved list of filter IDs, shown only when the site's options are known. */
+class ListRow {
+  constructor(
+    private readonly key: string,
+    private readonly onChange: () => void,
+  ) {}
+
+  async update(value: string[]): Promise<void> {
+    Application.setState(value, this.key);
+    Application.invalidateDiscoverSections();
+    this.onChange();
+  }
+
+  row(
+    title: string,
+    options: OptionItem[],
+    {
+      max = options.length,
+      subtitle,
+      hidden = false,
+    }: { max?: number; subtitle?: string; hidden?: boolean } = {},
+  ) {
+    return SelectRow(this.key, {
+      title,
+      subtitle,
+      value: listSetting(this.key),
+      options: options.map(({ id, value }) => ({ id, title: value })),
+      minItemCount: 0,
+      maxItemCount: Math.min(max, options.length),
+      onValueChange: Application.Selector(this as ListRow, "update"),
+      // Never offer an empty list: confirming it would clear the saved choice.
+      isHidden: hidden || options.length === 0,
+    });
+  }
 }
 
 class HomeSettings extends Form {
-  private get genres() {
-    return optionList(filters.genres.filter((item) => !isGenreHidden(item.id)));
+  private readonly changed = () => this.reloadForm();
+  private readonly favoriteGenres = new ListRow("fav_tags_new", this.changed);
+  private readonly switches = new Map(
+    HOME_SECTIONS.map((section) => [
+      section.id,
+      new SwitchRow({ ...section, id: section.stateKey }, this.changed),
+    ]),
+  );
+
+  private rows(...sectionIds: string[]): Row[] {
+    return sectionIds.flatMap((id) => this.switches.get(id)?.row() ?? []);
   }
 
   override getSections() {
-    const favoritesEnabled = (Application.getState("fav_section_enabled") as boolean) ?? true;
+    const genres = filters.genres.filter((item) => !isGenreHidden(item.id));
     return [
       Section(
-        {
-          id: "home_primary",
-          footer: "Scegli quali sezioni mostrare nella Home.",
-        },
-        [
-          ToggleRow("popular_section_enabled", {
-            title: "In tendenza",
-            subtitle: "Capitoli più letti in evidenza",
-            value: (Application.getState("popular_section_enabled") as boolean) ?? true,
-            onValueChange: Application.Selector(this as HomeSettings, "handlePopularChange"),
-          }),
-          ToggleRow("update_section_enabled", {
-            title: "Ultimi capitoli",
-            subtitle: "Ultimi capitoli pubblicati",
-            value: (Application.getState("update_section_enabled") as boolean) ?? true,
-            onValueChange: Application.Selector(this as HomeSettings, "handleUpdatesChange"),
-          }),
-        ],
+        { id: "home_primary", footer: "Scegli quali sezioni mostrare nella Home." },
+        this.rows("popular_section", "updated_section"),
       ),
       Section(
         {
@@ -55,105 +77,25 @@ class HomeSettings extends Form {
           footer: "Scegli almeno un genere per mostrare “Per te” nella Home.",
         },
         [
-          ToggleRow("fav_section_enabled", {
-            title: "Per te",
-            subtitle: "Nuove aggiunte dei tuoi generi preferiti",
-            value: favoritesEnabled,
-            onValueChange: Application.Selector(this as HomeSettings, "handleFavoritesChange"),
-          }),
-          SelectRow("fav_tags_new", {
-            title: "Generi preferiti",
+          ...this.rows("new_fav_type_section"),
+          this.favoriteGenres.row("Generi preferiti", genres, {
+            max: 8,
             subtitle: "Seleziona fino a 8 generi",
-            value: (Application.getState("fav_tags_new") as string[] | undefined) ?? [],
-            options: this.genres,
-            minItemCount: 0,
-            maxItemCount: Math.min(8, this.genres.length),
-            onValueChange: Application.Selector(this as HomeSettings, "handleFavoriteGenresChange"),
-            // Never offer an empty list: confirming it would clear the saved choice.
-            isHidden: !favoritesEnabled || this.genres.length === 0,
+            hidden: !this.switches.get("new_fav_type_section")?.value,
           }),
         ],
       ),
-      Section({ id: "home_catalog", footer: "La classifica generale è facoltativa." }, [
-        ToggleRow("new_section_enabled", {
-          title: "Nuove aggiunte",
-          value: (Application.getState("new_section_enabled") as boolean) ?? true,
-          onValueChange: Application.Selector(this as HomeSettings, "handleNewChange"),
-        }),
-        ToggleRow("mese_section_enabled", {
-          title: "Più letti del mese",
-          subtitle: "Classifica mensile di MangaWorld",
-          value: (Application.getState("mese_section_enabled") as boolean) ?? true,
-          onValueChange: Application.Selector(this as HomeSettings, "handleMonthChange"),
-        }),
-        ToggleRow("most_read_section_enabled", {
-          title: "Più letti",
-          value: (Application.getState("most_read_section_enabled") as boolean) ?? false,
-          onValueChange: Application.Selector(this as HomeSettings, "handleMostReadChange"),
-        }),
-      ]),
-      Section("home_explore", [
-        ToggleRow("type_section_enabled", {
-          title: "Esplora per tipologia",
-          value: (Application.getState("type_section_enabled") as boolean) ?? true,
-          onValueChange: Application.Selector(this as HomeSettings, "handleTypeChange"),
-        }),
-        ToggleRow("genre_section_enabled", {
-          title: "Esplora per genere",
-          value: (Application.getState("genre_section_enabled") as boolean) ?? true,
-          onValueChange: Application.Selector(this as HomeSettings, "handleGenreChange"),
-        }),
-      ]),
+      Section(
+        { id: "home_catalog", footer: "La classifica generale è facoltativa." },
+        this.rows("new_manga_section", "mese_section", "most_read_section"),
+      ),
+      Section("home_explore", this.rows("type_section", "genre_section")),
     ];
-  }
-
-  private async updateToggle(value: boolean, key: string): Promise<void> {
-    Application.setState(value, key);
-    this.reloadForm();
-    Application.invalidateDiscoverSections();
-  }
-
-  async handlePopularChange(value: boolean): Promise<void> {
-    await this.updateToggle(value, "popular_section_enabled");
-  }
-
-  async handleUpdatesChange(value: boolean): Promise<void> {
-    await this.updateToggle(value, "update_section_enabled");
-  }
-
-  async handleMonthChange(value: boolean): Promise<void> {
-    await this.updateToggle(value, "mese_section_enabled");
-  }
-
-  async handleNewChange(value: boolean): Promise<void> {
-    await this.updateToggle(value, "new_section_enabled");
-  }
-
-  async handleMostReadChange(value: boolean): Promise<void> {
-    await this.updateToggle(value, "most_read_section_enabled");
-  }
-
-  async handleFavoritesChange(value: boolean): Promise<void> {
-    await this.updateToggle(value, "fav_section_enabled");
-  }
-
-  async handleFavoriteGenresChange(value: string[]): Promise<void> {
-    Application.setState(value, "fav_tags_new");
-    this.reloadForm();
-    Application.invalidateDiscoverSections();
-  }
-
-  async handleTypeChange(value: boolean): Promise<void> {
-    await this.updateToggle(value, "type_section_enabled");
-  }
-
-  async handleGenreChange(value: boolean): Promise<void> {
-    await this.updateToggle(value, "genre_section_enabled");
   }
 }
 
 class SearchSettings extends Form {
-  private readonly mangaTypes = optionList(filters.types);
+  private readonly defaultType = new ListRow("def_type", () => this.reloadForm());
 
   override getSections() {
     return [
@@ -162,53 +104,15 @@ class SearchSettings extends Form {
           id: "search_defaults",
           footer: "Scegli la tipologia da usare nelle nuove ricerche.",
         },
-        [
-          SelectRow("def_type", {
-            title: "Tipologia predefinita",
-            value: (Application.getState("def_type") as string[] | undefined) ?? [],
-            options: this.mangaTypes,
-            minItemCount: 0,
-            maxItemCount: 1,
-            onValueChange: Application.Selector(this as SearchSettings, "handleDefaultTypeChange"),
-            isHidden: this.mangaTypes.length === 0,
-          }),
-        ],
+        [this.defaultType.row("Tipologia predefinita", filters.types, { max: 1 })],
       ),
     ];
-  }
-
-  private async updateValue(value: string[], key: string): Promise<void> {
-    Application.setState(value, key);
-    this.reloadForm();
-    Application.invalidateDiscoverSections();
-  }
-
-  async handleDefaultTypeChange(value: string[]): Promise<void> {
-    await this.updateValue(value, "def_type");
   }
 }
 
 class ContentSettings extends Form {
-  private get genres() {
-    return optionList(filters.genres);
-  }
-  private get mangaTypes() {
-    return optionList(filters.types);
-  }
-
-  private async updateValue(value: string[], key: string): Promise<void> {
-    Application.setState(value, key);
-    this.reloadForm();
-    Application.invalidateDiscoverSections();
-  }
-
-  async handleHiddenGenresChange(value: string[]): Promise<void> {
-    await this.updateValue(value, "hide_tags");
-  }
-
-  async handleHiddenTypesChange(value: string[]): Promise<void> {
-    await this.updateValue(value, "hide_type");
-  }
+  private readonly hiddenGenres = new ListRow("hide_tags", () => this.reloadForm());
+  private readonly hiddenTypes = new ListRow("hide_type", () => this.reloadForm());
 
   override getSections() {
     return [
@@ -218,27 +122,8 @@ class ContentSettings extends Form {
           footer: "Questi filtri si applicano alla Home e alla ricerca.",
         },
         [
-          SelectRow("hide_tags", {
-            title: "Generi nascosti",
-            value: (Application.getState("hide_tags") as string[] | undefined) ?? [],
-            options: this.genres,
-            minItemCount: 0,
-            maxItemCount: this.genres.length,
-            onValueChange: Application.Selector(
-              this as ContentSettings,
-              "handleHiddenGenresChange",
-            ),
-            isHidden: this.genres.length === 0,
-          }),
-          SelectRow("hide_type", {
-            title: "Tipologie nascoste",
-            value: (Application.getState("hide_type") as string[] | undefined) ?? [],
-            options: this.mangaTypes,
-            minItemCount: 0,
-            maxItemCount: this.mangaTypes.length,
-            onValueChange: Application.Selector(this as ContentSettings, "handleHiddenTypesChange"),
-            isHidden: this.mangaTypes.length === 0,
-          }),
+          this.hiddenGenres.row("Generi nascosti", filters.genres),
+          this.hiddenTypes.row("Tipologie nascoste", filters.types),
         ],
       ),
     ];

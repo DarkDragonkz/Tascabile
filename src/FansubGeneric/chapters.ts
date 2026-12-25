@@ -5,6 +5,7 @@
 // Parts 1-9 read as decimals (24/6 → 24.6). From part 10 a decimal would be ambiguous
 // (24/10 and 24/1 are both 24.1), so the number stays 24 and the title says "Parte 10";
 // the chapter list order comes from `sortingIndex`, i.e. the API's own order.
+import { searchKey } from "../common/text";
 
 export interface ChapterNumbering {
   chapter: number | null;
@@ -75,19 +76,6 @@ export function matchesQuery(
   comic: { title: string; alt_titles?: string[] | null; author?: string | null },
   query: string,
 ): boolean {
-  const needle = normalize(query);
-  if (!needle) return true;
-  const haystack = normalize(
-    [comic.title, ...(comic.alt_titles ?? []), comic.author ?? ""].join(" "),
-  );
-  return haystack.includes(needle);
-}
-
-function normalize(text: string): string {
-  return text
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase()
-    .replace(/\s+/gu, " ")
-    .trim();
+  const texts = [comic.title, ...(comic.alt_titles ?? []), comic.author ?? ""];
+  return searchKey(texts.join(" ")).includes(searchKey(query));
 }

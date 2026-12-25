@@ -52,7 +52,7 @@ await patchExact(
   "src/Batcave/pbconfig.ts",
   "BatCave version",
   '  version: "1.4.12.1",',
-  '  version: "1.4.12.12",',
+  '  version: "1.4.12.13",',
 );
 await patchExact(
   "src/Batcave/pbconfig.ts",
@@ -66,7 +66,7 @@ await patchExact(
   "src/ReadComicsOnline/pbconfig.ts",
   "Read Comics Online version",
   '  version: "1.4.15.2",',
-  '  version: "1.4.15.11",',
+  '  version: "1.4.15.12",',
 );
 await patchExact(
   "src/ReadComicsOnline/pbconfig.ts",
@@ -87,7 +87,7 @@ await patchExact(
   BATCAVE,
   "BatCave settings import",
   'import { BatCaveSearchForm, BatCaveSearchMeta } from "./forms";',
-  'import { BatCaveSearchForm, BatCaveSearchMeta } from "./forms";\nimport { BatCaveSettingsForm } from "./settings";',
+  'import { BatCaveSearchForm, BatCaveSearchMeta } from "./forms";\nimport { BatCaveSettingsForm, homeSections } from "./settings";',
 );
 await patchExact(
   BATCAVE,
@@ -127,43 +127,9 @@ await patchExact(
       },
     ];
   }`,
-  `  private sectionEnabled(key: string): boolean {
-    const value = Application.getState(key);
-    return typeof value === "boolean" ? value : true;
-  }
-
-  async getDiscoverSections(): Promise<DiscoverSection[]> {
+  `  async getDiscoverSections(): Promise<DiscoverSection[]> {
     await this.ensureCloudflareSession();
-    const sections: DiscoverSection[] = [];
-    if (this.sectionEnabled("batcave.ui.latest")) {
-      sections.push({
-        id: "latest",
-        title: "Latest Updates",
-        type: DiscoverSectionType.simpleCarousel,
-      });
-    }
-    if (this.sectionEnabled("batcave.ui.topRated")) {
-      sections.push({
-        id: "top_rated",
-        title: "Top Rated",
-        type: DiscoverSectionType.featured,
-      });
-    }
-    if (this.sectionEnabled("batcave.ui.mostRead")) {
-      sections.push({
-        id: "most_read",
-        title: "Most Read",
-        type: DiscoverSectionType.simpleCarousel,
-      });
-    }
-    if (this.sectionEnabled("batcave.ui.recentlyAdded")) {
-      sections.push({
-        id: "recently_added",
-        title: "Recently Added",
-        type: DiscoverSectionType.simpleCarousel,
-      });
-    }
-    return sections;
+    return homeSections();
   }`,
 );
 await patchExact(
@@ -591,8 +557,8 @@ await patchExact(
 await patchExact(
   BATCAVE,
   "BatCave gateway import",
-  'import { BatCaveSettingsForm } from "./settings";\n',
-  'import { BatCaveSettingsForm } from "./settings";\nimport { SourceGateway } from "../common/networkGateway";\n',
+  'import { BatCaveSettingsForm, homeSections } from "./settings";\n',
+  'import { BatCaveSettingsForm, homeSections } from "./settings";\nimport { SourceGateway } from "../common/networkGateway";\n',
 );
 await patchExact(
   BATCAVE,
@@ -703,7 +669,7 @@ const fetchBodyWithSeries = (seriesTitle, sourceName) =>
     "    return cheerio.load(htmlparser2.parseDocument(await this.fetchHtml(request)));",
     "  }",
     "",
-    "  private readonly seriesCache = new RequestCache<string>();",
+    "  private readonly seriesCache = new RequestCache();",
     "",
     "  clearNetworkCache(): void {",
     "    this.seriesCache.clear();",

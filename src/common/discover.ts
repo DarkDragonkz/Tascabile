@@ -44,7 +44,8 @@ export function infoItems(
 /** "Oggi", "Ieri", "3 giorni fa", then "12 ott 2026". */
 export function relativeDateIt(date: Date | undefined, now = Date.now()): string | undefined {
   if (!date || Number.isNaN(date.getTime())) return undefined;
-  const days = Math.floor((startOfDay(now) - startOfDay(date.getTime())) / DAY_MS);
+  // Rounded: the day the clocks change lasts 23 or 25 hours.
+  const days = Math.round((startOfDay(now) - startOfDay(date.getTime())) / DAY_MS);
   if (days < 0) return undefined;
   if (days === 0) return "Oggi";
   if (days === 1) return "Ieri";

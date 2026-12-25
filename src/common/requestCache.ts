@@ -1,7 +1,11 @@
-/** Bounded response cache with request coalescing and safe invalidation. */
-export class RequestCache<T> {
-  private readonly entries = new Map<string, { expires: number; value: T }>();
-  private readonly inFlight = new Map<string, Promise<T>>();
+/**
+ * Bounded cache with request coalescing and safe invalidation. A loader that throws leaves
+ * nothing behind: check or parse the page inside it, so that a bad answer is asked again.
+ * One key must always be loaded with the same type.
+ */
+export class RequestCache {
+  private readonly entries = new Map<string, { expires: number; value: unknown }>();
+  private readonly inFlight = new Map<string, Promise<unknown>>();
   private generation = 0;
 
   clear(): void {
@@ -10,12 +14,12 @@ export class RequestCache<T> {
     this.inFlight.clear();
   }
 
-  async get(url: string, cacheSeconds: number, load: () => Promise<T>): Promise<T> {
+  async get<T>(url: string, cacheSeconds: number, load: () => Promise<T>): Promise<T> {
     const cached = this.entries.get(url);
-    if (cached && cached.expires > Date.now()) return cached.value;
+    if (cached && cached.expires > Date.now()) return cached.value as T;
     if (cached) this.entries.delete(url);
     const pending = this.inFlight.get(url);
-    if (pending) return pending;
+    if (pending) return pending as Promise<T>;
 
     const generation = this.generation;
     // Register before invoking the loader, including loaders that throw synchronously.

@@ -3,7 +3,6 @@ import {
   BasicRateLimiter,
   ContentRating,
   DiscoverSectionType,
-  PaperbackInterceptor,
   Section,
   SelectRow,
   type Chapter,
@@ -17,8 +16,6 @@ import {
   type MangaProviding,
   type Metadata,
   type PagedResults,
-  type Request,
-  type Response,
   type SearchQuery,
   type SearchResultItem,
   type SearchResultsProviding,
@@ -26,6 +23,7 @@ import {
 } from "@paperback/types";
 
 import { INFO_SYMBOLS, detailInfo, infoItems, relativeDateIt } from "../common/discover";
+import { SiteInterceptor } from "../common/interceptors";
 import { RequestCache } from "../common/requestCache";
 import {
   STATUS_OPTIONS,
@@ -61,8 +59,8 @@ const LISTS = {
   new: "new-manga",
 } as const;
 
-function rating(card: MadaraCard): ContentRating {
-  return card.adult ? ContentRating.ADULT : ContentRating.EVERYONE;
+function rating({ adult }: { adult: boolean }): ContentRating {
+  return adult ? ContentRating.ADULT : ContentRating.EVERYONE;
 }
 
 class MadaraSearchForm extends AdvancedSearchForm {
@@ -130,32 +128,6 @@ class MadaraSearchForm extends AdvancedSearchForm {
   }
 }
 
-class MadaraInterceptor extends PaperbackInterceptor {
-  constructor(
-    id: string,
-    private readonly baseUrl: string,
-  ) {
-    super(id);
-  }
-
-  override async interceptRequest(request: Request): Promise<Request> {
-    request.headers = {
-      ...request.headers,
-      referer: `${this.baseUrl}/`,
-      "user-agent": await Application.getDefaultUserAgent(),
-    };
-    return request;
-  }
-
-  override async interceptResponse(
-    _request: Request,
-    _response: Response,
-    data: ArrayBuffer,
-  ): Promise<ArrayBuffer> {
-    return data;
-  }
-}
-
 class ChapterListError extends Error {
   constructor(name: string, status: number) {
     super(`${name}: elenco dei capitoli non disponibile (HTTP ${status}).`);
@@ -171,12 +143,12 @@ export class MadaraExtension
     ChapterProviding,
     DiscoverSectionProviding
 {
-  readonly requestManager: MadaraInterceptor;
+  readonly requestManager: SiteInterceptor;
   readonly rateLimiter: BasicRateLimiter;
-  private readonly cache = new RequestCache<string>();
+  private readonly cache = new RequestCache();
 
   constructor(private readonly config: MadaraConfig) {
-    this.requestManager = new MadaraInterceptor(`${config.key}-main`, config.baseUrl);
+    this.requestManager = new SiteInterceptor(`${config.key}-main`, config.baseUrl);
     // The Home's three lists go out together, then one request per second on average:
     // Shinobi Scans locks an address out for 24 hours when it asks for too many pages.
     this.rateLimiter = new BasicRateLimiter(`${config.key}-rate`, {
@@ -227,13 +199,8 @@ export class MadaraExtension
     if (list === "popular" && page > 1) return { items: [] };
 
     const path = page > 1 ? `/manga/page/${page}/` : "/manga/";
-    const html = await this.fetchHtml(
-      `${this.config.baseUrl}${path}?m_orderby=${order}`,
-      300,
-      true,
-    );
-    const cards = parseMangaList(html);
-    const next = list !== "popular" && hasNextPage(html, page) ? { page: page + 1 } : undefined;
+    const url = `${this.config.baseUrl}${path}?m_orderby=${order}`;
+    const { cards, next } = await this.fetchList(url, 300, page, page === 1);
 
     const items = cards.flatMap((card): DiscoverSectionItem[] => {
       if (list === "latest") {
@@ -278,7 +245,7 @@ export class MadaraExtension
         },
       ];
     });
-    return { items, metadata: next };
+    return { items, metadata: list === "popular" ? undefined : next };
   }
 
   async getAdvancedSearchForm(query: SearchQuery<Metadata>): Promise<AdvancedSearchForm> {
@@ -286,9 +253,12 @@ export class MadaraExtension
     let genres: MadaraOption[] = [];
     try {
       // The genre list comes from the site's own search form, so new genres appear by themselves.
-      genres = parseGenreOptions(
-        await this.fetchHtml(`${this.config.baseUrl}/?s=&post_type=wp-manga`, 3_600),
-      );
+      const url = `${this.config.baseUrl}/?s=&post_type=wp-manga`;
+      genres = await this.fetch(url, 3_600, (html) => {
+        const options = parseGenreOptions(html);
+        if (options.length === 0) throw new Error(`${this.config.name}: generi non trovati.`);
+        return options;
+      });
     } catch {
       // Without the list the form still offers the status filter.
     }
@@ -308,20 +278,22 @@ export class MadaraExtension
       params.push(`status%5B%5D=${encodeURIComponent(status)}`);
 
     const path = page > 1 ? `/page/${page}/` : "/";
-    const html = await this.fetchHtml(
-      `${this.config.baseUrl}${path}?${params.join("&")}`,
-      60,
-      true,
-    );
-    const cards = parseMangaList(html);
+    const url = `${this.config.baseUrl}${path}?${params.join("&")}`;
+    const { cards, next } = await this.fetchList(url, 60, page);
     return {
-      items: cards.map((card) => this.toSearchResult(card)),
-      metadata: cards.length > 0 && hasNextPage(html, page) ? { page: page + 1 } : undefined,
+      items: cards.map((card) => ({
+        mangaId: card.mangaId,
+        title: card.title,
+        imageUrl: card.imageUrl,
+        subtitle: card.latestChapterTitle,
+        contentRating: rating(card),
+      })),
+      metadata: next,
     };
   }
 
   async getMangaDetails(mangaId: string): Promise<SourceManga> {
-    const details = parseMangaDetails(await this.fetchMangaPage(mangaId));
+    const details = parseMangaDetails(await this.fetchSeries(mangaId));
     if (!details.title)
       throw new Error(`${this.config.name}: scheda della serie non riconosciuta.`);
     return {
@@ -334,7 +306,7 @@ export class MadaraExtension
         author: details.authors.join(", ") || undefined,
         artist: details.artists.join(", ") || undefined,
         status: details.status,
-        contentRating: details.adult ? ContentRating.ADULT : ContentRating.EVERYONE,
+        contentRating: rating(details),
         tagGroups:
           details.genres.length > 0
             ? [{ id: "genres", title: "Generi", tags: details.genres }]
@@ -360,7 +332,7 @@ export class MadaraExtension
     });
     let chapters = parseChapters(list);
     if (chapters.length === 0)
-      chapters = parseChapters(await this.fetchMangaPage(sourceManga.mangaId));
+      chapters = parseChapters(await this.fetchSeries(sourceManga.mangaId));
     // Without embedded chapters either, an empty list would hide the failed request.
     if (chapters.length === 0 && failure) throw failure;
 
@@ -379,7 +351,7 @@ export class MadaraExtension
 
   async getChapterDetails(chapter: Chapter): Promise<ChapterDetails> {
     const url = `${this.mangaUrl(chapter.sourceManga.mangaId)}${chapter.chapterId}/?style=list`;
-    const pages = parseChapterImages(await this.fetchHtml(url, 0));
+    const pages = await this.fetch(url, 0, parseChapterImages);
     if (pages.length === 0)
       throw new Error(`${this.config.name}: nessuna pagina in questo capitolo.`);
     return { id: chapter.chapterId, mangaId: chapter.sourceManga.mangaId, pages };
@@ -389,22 +361,30 @@ export class MadaraExtension
     return this.mangaUrl(mangaId);
   }
 
-  private toSearchResult(card: MadaraCard): SearchResultItem {
-    return {
-      mangaId: card.mangaId,
-      title: card.title,
-      imageUrl: card.imageUrl,
-      subtitle: card.latestChapterTitle,
-      contentRating: rating(card),
-    };
-  }
-
   private mangaUrl(mangaId: string): string {
     return `${this.config.baseUrl}/manga/${mangaId}/`;
   }
 
-  private fetchMangaPage(mangaId: string): Promise<string> {
-    return this.fetchHtml(this.mangaUrl(mangaId), 120);
+  /** The page itself: details and chapters are read from it separately. */
+  private fetchSeries(mangaId: string): Promise<string> {
+    return this.fetch(this.mangaUrl(mangaId), 120, (html) => html);
+  }
+
+  /** `required`: a Home list always has series, while a search may find none. */
+  private fetchList(
+    url: string,
+    cacheSeconds: number,
+    page: number,
+    required = false,
+  ): Promise<{ cards: MadaraCard[]; next: PageMetadata | undefined }> {
+    const parse = (html: string) => {
+      const cards = parseMangaList(html);
+      if (required && cards.length === 0)
+        throw new Error(`${this.config.name}: elenco delle serie non riconosciuto.`);
+      const more = cards.length > 0 && hasNextPage(html, page);
+      return { cards, next: more ? { page: page + 1 } : undefined };
+    };
+    return this.fetch(url, cacheSeconds, parse, true);
   }
 
   private fetchChapterList(mangaUrl: string): Promise<string> {
@@ -423,16 +403,24 @@ export class MadaraExtension
     });
   }
 
-  /** `emptyOnNotFound`: the theme answers 404 past the last page of a list or search. */
-  private fetchHtml(url: string, cacheSeconds: number, emptyOnNotFound = false): Promise<string> {
+  /**
+   * Parsed before caching: a page that is not recognised is not kept, so a retry asks again.
+   * `emptyOnNotFound`: the theme answers 404 past the last page of a list or search.
+   */
+  private fetch<T>(
+    url: string,
+    cacheSeconds: number,
+    parse: (html: string) => T,
+    emptyOnNotFound = false,
+  ): Promise<T> {
     return this.cache.get(url, cacheSeconds, async () => {
       const [response, data] = await Application.scheduleRequest({ url, method: "GET" });
-      if (response.status === 404 && emptyOnNotFound) return "";
+      if (response.status === 404 && emptyOnNotFound) return parse("");
       if (response.status === 404) throw new Error(`${this.config.name}: contenuto non trovato.`);
       const body = Application.arrayBufferToUTF8String(data);
       this.checkAccess(response.status, body);
       if (response.status >= 400) throw new Error(`${this.config.name} HTTP ${response.status}`);
-      return body;
+      return parse(body);
     });
   }
 

@@ -37,6 +37,23 @@ await test("relative Italian dates", () => {
   assert.equal(relativeDateIt(new Date("invalid"), now), undefined);
 });
 
+await test("relative dates across the clock change", () => {
+  // In Italy 29 March 2026 lasts 23 hours and 25 October 2026 lasts 25.
+  const previous = process.env.TZ;
+  process.env.TZ = "Europe/Rome";
+  try {
+    const spring = new Date(2026, 2, 30, 10).getTime();
+    assert.equal(spring - new Date(2026, 2, 29).getTime(), 33 * 3_600_000, "TZ is in force");
+    assert.equal(relativeDateIt(new Date(2026, 2, 29, 12), spring), "Ieri");
+    assert.equal(relativeDateIt(new Date(2026, 2, 28), spring), "2 giorni fa");
+    const autumn = new Date(2026, 9, 26, 10).getTime();
+    assert.equal(relativeDateIt(new Date(2026, 9, 25), autumn), "Ieri");
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});
+
 await test("summaries are cut on a word boundary", () => {
   assert.equal(shortSummary("  breve  testo "), "breve testo");
   const long = shortSummary("parola ".repeat(60), 40);

@@ -27,9 +27,8 @@ export const GTOTheGreatSite = new FansubExtension({
       filter: isGtoUniverse,
       fallbackLabel: "Universo GTO",
       toggle: {
-        rowId: "show_universe",
+        id: "show_universe",
         stateKey: "gto.ui.showUniverse",
-        title: "Universo GTO",
         subtitle: "Onizuka e serie collegate",
       },
     },
@@ -41,9 +40,8 @@ export const GTOTheGreatSite = new FansubExtension({
       sort: "title_asc",
       filter: not(isGtoUniverse),
       toggle: {
-        rowId: "show_other",
+        id: "show_other",
         stateKey: "gto.ui.showOtherProjects",
-        title: "Altri progetti del team",
       },
     },
   ],

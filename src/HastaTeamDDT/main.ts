@@ -25,9 +25,8 @@ export const HastaTeamDDT = new FansubExtension({
       layout: "covers",
       sort: "title_asc",
       toggle: {
-        rowId: "library",
+        id: "library",
         stateKey: "ddt.ui.showLibrary",
-        title: "Biblioteca DDT",
         subtitle: "Tutti i progetti in ordine alfabetico",
       },
     },
