@@ -1,3 +1,2 @@
-# Read-only checks: no Comics re-sync (it rewrites src/) and no bundle.
-# The full pipeline (sync, tests, checks, bundle) runs in CI on every push and PR.
+# Read-only checks, no bundle: CI also bundles, on every push and PR.
 npm run check

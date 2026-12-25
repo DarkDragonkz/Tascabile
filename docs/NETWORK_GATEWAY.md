@@ -136,7 +136,7 @@ Il registro è configurazione del server (`server/network-gateway/sources.ts`): 
 **Aggiungere una fonte** (Read Comics Online, Hasta Team…):
 
 1. Lato server, una voce in `SOURCE_REGISTRY` con host, regole ricavate dalle richieste reali dell’estensione, warm-up, marker positivo e marker delle pagine intermedie; poi l’ID in `GATEWAY_SOURCES`.
-2. Lato client, un’istanza `new SourceGateway("<id>", ["<host>"])` e tre punti: le chiamate `Application.scheduleRequest(...)` delle pagine diventano `gateway.schedule(...)`, l’interceptor della fonte lascia passare `gateway.isGatewayRequest(request)` senza modificarla, le impostazioni includono `NetworkGatewayControls`. Per i Comics generati la patch va negli script di sync (`scripts/finalize-comic-readers.mjs`), come per BatCave. I parser non cambiano.
+2. Lato client, un’istanza `new SourceGateway("<id>", ["<host>"])` e tre punti: le chiamate `Application.scheduleRequest(...)` delle pagine diventano `gateway.schedule(...)`, l’interceptor della fonte lascia passare `gateway.isGatewayRequest(request)` senza modificarla, le impostazioni includono `NetworkGatewayControls`. I parser non cambiano.
 3. Fixture della pagina vera e di quella intermedia, test del registro e del client, voce nella matrice iPhone.
 
 ## Perché curl

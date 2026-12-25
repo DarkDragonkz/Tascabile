@@ -32,12 +32,12 @@ Licensed under the MIT License. The original license permits use, modification, 
 
 ## Nicartjay / PaperbackExt
 
-The build synchronizes these Paperback 0.9 sources from `Nicartjay/PaperbackExt` at revision `a6ef7b8f4f96b37327ab27429fdea7f9e5d8a658`:
+The following source directories include code derived from `Nicartjay/PaperbackExt` at revision `a6ef7b8f4f96b37327ab27429fdea7f9e5d8a658`, modified for Tascabile:
 
 - `src/Batcave`
 - `src/ReadComicsOnline`
 - `src/utils/mmrcms`
 
-`src/ReadComicOnline` is intentionally disabled and is no longer synchronized or bundled while its website remains offline.
+Copyright 2024 Paperback Community.
 
-PaperbackExt is distributed under the MIT License and contains source conversions based on the Keiyoushi extension ecosystem. Tascabile pins the upstream revision so published bundles are reproducible.
+Licensed under the MIT License, with source conversions based on the Keiyoushi extension ecosystem. The original license permits use, modification, distribution, sublicensing, and sale provided that the copyright and permission notice are included in substantial portions of the software.

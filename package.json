@@ -5,22 +5,20 @@
   "description": "Estensioni Paperback 0.9 per manga e scanlation in italiano (MangaWorld e nove fansub italiane), con due reader Comics in inglese.",
   "type": "module",
   "scripts": {
-    "sync:comics": "node scripts/sync-comic-readers.mjs && node scripts/finalize-comic-readers.mjs",
     "lint": "oxlint --type-aware --fix",
     "lint:check": "oxlint --type-aware --deny-warnings",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
-    "tsc": "tsc -p tsconfig.json && tsc -p tsconfig.comics.json && tsc -p server/network-gateway/tsconfig.json",
+    "tsc": "tsc -p tsconfig.json && tsc -p server/network-gateway/tsconfig.json",
     "bundle": "paperback-cli bundle",
     "serve": "paperback-cli serve",
     "dev": "paperback-cli serve --watch",
-    "test": "npm run sync:comics && npm run test:core && npm run tsc && npm run lint:check && npm run format:check && npm run bundle",
+    "test": "npm run check && npm run bundle",
     "check": "npm run test:core && npm run tsc && npm run lint:check && npm run format:check",
     "logcat": "paperback-cli logcat",
     "prepare": "husky",
     "test:core": "node --test tests/*.test.mjs",
-    "test:gateway": "node --test tests/network-gateway.test.mjs tests/network-gateway-sources.test.mjs",
-    "test:sync-repro": "node scripts/check-comics-reproducible.mjs"
+    "test:gateway": "node --test tests/network-gateway.test.mjs tests/network-gateway-sources.test.mjs"
   },
   "devDependencies": {
     "@paperback/runtime-polyfills": "^1.0.0-alpha.92",

@@ -5,13 +5,12 @@
 Usa Node.js 24 dalla radice del repository.
 
 ```bash
-npm run test               # sync Comics, suite completa, TypeScript, lint, formato, bundle
+npm run test               # suite completa, TypeScript, lint, formato, bundle
 npm run test:gateway       # backend: catalogo e sessioni delle fonti
 node --test --test-name-pattern="Gateway" tests/runtime.test.mjs   # client Juin Jutsu e BatCave
-npm run test:sync-repro    # due sync Comics consecutivi con SHA-256 identici (rete GitHub)
 ```
 
-Nessun test automatico usa la rete reale. Il backend riceve richieste HTTP vere su loopback; il tratto TLS verso la fonte è sostituito da un’origine locale (il pinning dell’indirizzo resta verificato) e FlareSolverr da un servizio locale che risponde come la sua API. Il client gira nel runtime Node ufficiale di Paperback (`@paperback/runtime-polyfills`) con il codice BatCave generato dal sync.
+Nessun test automatico usa la rete reale. Il backend riceve richieste HTTP vere su loopback; il tratto TLS verso la fonte è sostituito da un’origine locale (il pinning dell’indirizzo resta verificato) e FlareSolverr da un servizio locale che risponde come la sua API. Il client gira nel runtime Node ufficiale di Paperback (`@paperback/runtime-polyfills`).
 
 | Gruppo | File | Copertura |
 | --- | --- | --- |
@@ -22,7 +21,6 @@ Nessun test automatico usa la rete reale. Il backend riceve richieste HTTP vere 
 | Trasporto curl | `tests/curl-transport.test.mjs` | Con un finto curl (`tests/helpers/fake-curl.mjs`, nessuna rete): `--disable` primo, `--resolve` con l’IP verificato (IPv6 tra parentesi), `--proto =https`, `--http2`, nessun `-L`; argv senza cookie, body o User-Agent; config su stdin con escape; status, header, `Set-Cookie` multipli, blocchi 1xx, redirect restituito; IP privati rifiutati senza avviare curl; header con a capo rifiutati; mappa dei codici di uscita; kill su abort e su limite di byte senza processi residui; `curl --version`. |
 | Header delle sessioni | `tests/network-gateway-sources.test.mjs` | `Origin` solo con `POST`; dopo un ripiego su HTTP/1.1 con verifica, una ripetizione senza header di navigazione e senza rinnovo; `sourceTransport` in `/v1/status`. |
 | T5 client BatCave | `tests/runtime.test.mjs` | Gateway spento, attivo senza connessione o configurato ma spento: nessuna richiesta al gateway, banner nativo. Gateway attivo: incapsulamento in `POST /v1/sources/batcave/fetch`, risposta ricostruita per Home, scheda e `reader/getChapterData`, UTF-8 anche senza `TextEncoder`. Fallback con `CloudflareError` per verifica, token rifiutato, solver fermo, 5xx, risposta non valida, HTML del proxy, trasporto irraggiungibile e timeout; pausa di 30 s; token mai inviato al sito; redirect con il token annullati; diagnosi dello stato. |
-| T6 riproducibilità | `npm run test:sync-repro` | Due `npm run sync:comics` con SHA-256 identici per `src/Batcave/`, `src/ReadComicsOnline/` e `src/utils/mmrcms/`. |
 
 Il catalogo Juin Jutsu resta coperto da `tests/network-gateway.test.mjs` e dai test `Juin Gateway` di `tests/runtime.test.mjs`. Il polyfill espone la registrazione del gestore redirect ma non lo invoca durante il trasporto: i test richiamano direttamente il gestore registrato.
 

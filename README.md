@@ -41,7 +41,7 @@ Le sei fonti fansub storiche (da GTO a TuttoAnimeManga) hanno **Home, impostazio
 | **BatCave** | Home dedicata, ricerca avanzata, sessione Cloudflare persistente |
 | **Read Comics Online** | Home e impostazioni dedicate, ricerca ordinabile |
 
-I reader Comics vengono sincronizzati durante la build da [`Nicartjay/PaperbackExt`](https://github.com/Nicartjay/PaperbackExt), fissato alla revisione `a6ef7b8f4f96b37327ab27429fdea7f9e5d8a658` (15 ottobre 2026): la build è riproducibile e non cambia da sola quando l'upstream si aggiorna.
+Derivano da [`Nicartjay/PaperbackExt`](https://github.com/Nicartjay/PaperbackExt) (revisione `a6ef7b8f4f96b37327ab27429fdea7f9e5d8a658`, 15 ottobre 2026) e sono mantenute qui.
 
 ### Network Gateway opzionale
 
@@ -62,12 +62,11 @@ Requisiti: **Node.js 24** e npm.
 
 ```bash
 npm install          # dipendenze (installa anche l'hook di pre-push)
-npm run sync:comics  # una volta, e dopo ogni modifica agli script: genera i reader Comics
-npm run test         # pipeline completa: sync Comics, test offline, TypeScript, lint, formato, bundle
+npm run test         # pipeline completa: test offline, TypeScript, lint, formato, bundle
 npm run dev          # server locale con ricaricamento, da aggiungere in Paperback per le prove
 ```
 
-L'hook di pre-push esegue `npm run check` (test offline, TypeScript, lint e formato) senza riscrivere nulla: non rigenera i Comics e non crea il bundle, che restano compito della CI e di `npm run test`.
+L'hook di pre-push esegue `npm run check` (test offline, TypeScript, lint e formato) senza riscrivere nulla e senza creare il bundle, che resta compito della CI e di `npm run test`.
 
 Comandi singoli:
 
@@ -76,13 +75,12 @@ Comandi singoli:
 | `npm run check` | controlli in sola lettura del pre-push: `test:core`, `tsc`, `lint:check`, `format:check` |
 | `npm run test:core` | test offline su fixture reali e nel runtime Node ufficiale di Paperback (`tests/`, `fixtures/`) |
 | `npm run test:gateway` | test isolati dell’API gateway, dei controlli di rete e dei limiti del backend |
-| `npm run sync:comics` | scarica e adatta i reader Comics dall'upstream fissato |
 | `npm run tsc` | controllo dei tipi |
 | `npm run lint:check` / `npm run lint` | lint (il secondo corregge automaticamente) |
 | `npm run format:check` / `npm run format` | formattazione (il secondo riscrive i file) |
 | `npm run bundle` | genera i bundle in `bundles/` |
 
-Il workflow [`Build and Deploy`](.github/workflows/build.yml) esegue gli stessi controlli su ogni push e pull request e, solo per `main`, pubblica `bundles/` su GitHub Pages. Le modifiche ai reader Comics vanno fatte negli script in `scripts/`, non nei file generati. Contesto, decisioni e regole del progetto sono in [`AGENTS.md`](AGENTS.md).
+Il workflow [`Build and Deploy`](.github/workflows/build.yml) esegue gli stessi controlli su ogni push e pull request e, solo per `main`, pubblica `bundles/` su GitHub Pages. Contesto, decisioni e regole del progetto sono in [`AGENTS.md`](AGENTS.md).
 
 ### Struttura
 
@@ -94,9 +92,9 @@ src/
 ├── JuinJutsu/                 # Juin Jutsu Team (API FoOlSlide)
 ├── MadaraGeneric/             # motore per i siti WordPress Madara
 ├── ShinobiScans/, AnimeShinigami/   # configurazione dei due siti Madara
+├── Batcave/, ReadComicsOnline/   # reader Comics; utils/mmrcms/ è il motore del secondo
 ├── common/                    # helper condivisi (cache, caroselli della Home)
 └── NineManga/                 # sorgente storica, disabilitata
-scripts/                       # sync e correzioni dei reader Comics (scripts/comics/: file scritti per Tascabile)
 tests/, fixtures/              # test offline e pagine reali catturate
 ```
 

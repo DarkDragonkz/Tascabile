@@ -41,8 +41,8 @@ Il push pubblica le estensioni, **non** aggiorna il server del Network Gateway: 
 | **GTOTheGreatSite, HastaTeam, HastaTeamDDT, LupiTeam, PhoenixScans, TuttoAnimeManga** | `src/<Nome>/` + `src/FansubGeneric/` | Fansub IT. Motore e versione condivisi (`basePbConfig.ts`); Home, impostazioni e filtri **indipendenti**, descritti nella configurazione di ogni `main.ts`. |
 | **ShinobiScans, AnimeShinigami** | `src/<Nome>/` + `src/MadaraGeneric/` | Fansub IT su WordPress Madara: solo configurazione. Shinobi blocca per 24 ore chi fa troppe richieste (cronologia, punto 29). |
 | **JuinJutsu** | `src/JuinJutsu/` | Fansub IT, API FoOlSlide. Ricerca locale sul catalogo. Network Gateway opzionale. |
-| **Batcave** | generata | Comics EN. Network Gateway opzionale. |
-| **ReadComicsOnline** | generata | Comics EN. **Non è `ReadComicOnline`.** |
+| **Batcave** | `src/Batcave/` | Comics EN. Network Gateway opzionale. |
+| **ReadComicsOnline** | `src/ReadComicsOnline/` + `src/utils/mmrcms/` | Comics EN. **Non è `ReadComicOnline`.** |
 | *NineManga* | `src/NineManga/` | **Disabilitata** (`pbconfig.ts.disabled`): sito inaffidabile. |
 | *ReadComicOnline* (senza *s*) | — | **Disabilitata:** sito offline. |
 
@@ -68,7 +68,7 @@ Già esclusi, da non riproporre senza un cambiamento verificato: MangaDex, Manga
 - `src/generic/` è il motore di **MangaWorld**, non un livello universale.
 - `server/network-gateway/`: server Node 24 opzionale, a uso personale. Contratto e sicurezza in [docs/NETWORK_GATEWAY.md](docs/NETWORK_GATEWAY.md), collaudo in [docs/NETWORK_GATEWAY_TESTING.md](docs/NETWORK_GATEWAY_TESTING.md).
 - `tests/` e `fixtures/`: test offline e pagine catturate. `tests/runtime.test.mjs` esegue le estensioni nel runtime ufficiale: usarlo per interceptor, limitatori, cookie e Cloudflare.
-- **Comics generati:** `src/Batcave/`, `src/ReadComicsOnline/` e `src/utils/mmrcms/` sono creati da `npm run sync:comics` a partire da `Nicartjay/PaperbackExt`, bloccato al commit `a6ef7b8f4f96b37327ab27429fdea7f9e5d8a658`, ed esclusi da Git. Le modifiche, versioni comprese, vanno fatte in `scripts/`: i file scritti da noi (moduli, impostazioni, icona) sono in `scripts/comics/`, le correzioni al codice di upstream in `scripts/finalize-comic-readers.mjs`. Quelle ai file generati si perdono.
+- **Comics:** `src/Batcave/`, `src/ReadComicsOnline/` e `src/utils/mmrcms/` derivano da `Nicartjay/PaperbackExt` (commit `a6ef7b8f4f96b37327ab27429fdea7f9e5d8a658`) e dal 25 dicembre 2026 si modificano direttamente qui, come le altre fonti.
 - `_reference_repos/`: materiale di studio locale, mai committato né importato. Vedi [docs/RIFERIMENTI_UPSTREAM.md](docs/RIFERIMENTI_UPSTREAM.md).
 
 ## 5. Regole tecniche
@@ -93,7 +93,7 @@ npm install
 npm run test
 ```
 
-`npm run test` esegue sync dei Comics, test offline, TypeScript, lint, formato e bundle. `npm run check` è la versione senza sync né bundle, usata dal pre-push. `npm run test:sync-repro` verifica che il sync dia sempre lo stesso risultato: eseguirlo se cambiano gli script dei Comics.
+`npm run test` esegue test offline, TypeScript, lint, formato e bundle. `npm run check` è la versione senza bundle, usata dal pre-push.
 
 - `npm run lint` e `npm run format` **riscrivono i file**; per controllare soltanto usare `lint:check` e `format:check`.
 - `package-lock.json` deve restare allineato a `package.json`: la CI usa `npm ci`.
@@ -104,8 +104,7 @@ npm run test
 Sul PC Windows del proprietario:
 
 - se `npm` dice che `node` non è riconosciuto, il PATH di sistema contiene una virgoletta di troppo (`C:\Program Files\PowerShell\7"`). Per la sessione in corso: `$env:Path = $env:Path -replace '"',''`;
-- `npm ci` può fallire se VS Code tiene aperto `oxfmt`: usare `npm install`;
-- il sync dei Comics può ricevere un 403 per il limite anonimo di GitHub: serve `GITHUB_TOKEN`.
+- `npm ci` può fallire se VS Code tiene aperto `oxfmt`: usare `npm install`.
 
 ## 7. Punti ancora aperti
 
